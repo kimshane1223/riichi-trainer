@@ -1,0 +1,4 @@
+qr-*.png
+results/
+cert/
+.DS_Store
