@@ -1,0 +1,109 @@
+diff --git a/src/mikiri/core/gemm.cpp b/src/mikiri/core/gemm.cpp
+index 4f062fe..410bcb9 100644
+--- a/src/mikiri/core/gemm.cpp
++++ b/src/mikiri/core/gemm.cpp
+@@ -334,58 +334,61 @@ void gemm_nt_f32_bf16_impl(
+ }
+ 
+ #elif defined(__wasm_simd128__)
++// WASM SIMD128: the NEON 4 x 4 register tile ported to wasm_simd128 (local patch for riichi-trainer).
+ inline float hsum_f32x4(v128_t v) {
+     return wasm_f32x4_extract_lane(v, 0) + wasm_f32x4_extract_lane(v, 1) +
+            wasm_f32x4_extract_lane(v, 2) + wasm_f32x4_extract_lane(v, 3);
+ }
+-
+-void gemm_nt_f32_f32_impl(
+-    int32_t M, int32_t N, int32_t K,
+-    const float* A, const float* B, const float* bias, float* C, bool add_to_c
+-) {
+-    for (int32_t m = 0; m < M; ++m) {
+-        const float* a0 = A + static_cast<size_t>(m) * K;
+-        float* c0 = C + static_cast<size_t>(m) * N;
+-        for (int32_t n = 0; n < N; ++n) {
+-            const float* b = B + static_cast<size_t>(n) * K;
+-            v128_t s = wasm_f32x4_splat(0.0f);
+-            int32_t k = 0;
+-            for (; k + 4 <= K; k += 4) {
+-                s = wasm_f32x4_add(s, wasm_f32x4_mul(wasm_v128_load(a0 + k), wasm_v128_load(b + k)));
+-            }
+-            float r = hsum_f32x4(s);
+-            for (; k < K; ++k) r += a0[k] * b[k];
+-            float bv_bias = bias ? bias[n] : 0.0f;
+-            c0[n] = add_to_c ? (c0[n] + r + bv_bias) : (r + bv_bias);
++struct WF32 { using Element = float; static v128_t load(const float* p) { return wasm_v128_load(p); } static float scalar(float v) { return v; } };
++struct WBF16 { using Element = uint16_t;
++    static v128_t load(const uint16_t* p) { return wasm_i32x4_shl(wasm_u32x4_load16x4(p), 16); }
++    static float scalar(uint16_t v) { return bf16_to_f32(v); } };
++template<class W, int Rows, int Columns>
++inline void wasm_tile(int32_t N, int32_t K, const float* A, const typename W::Element* B, const float* bias, float* C, bool add_to_c) {
++    v128_t sums[Rows][Columns];
++    for (int i = 0; i < Rows; ++i) for (int j = 0; j < Columns; ++j) sums[i][j] = wasm_f32x4_splat(0.0f);
++    int32_t k = 0;
++    for (; k + 4 <= K; k += 4) {
++        v128_t x[Rows];
++        for (int i = 0; i < Rows; ++i) x[i] = wasm_v128_load(A + static_cast<size_t>(i) * K + k);
++        for (int j = 0; j < Columns; ++j) {
++            const v128_t w = W::load(B + static_cast<size_t>(j) * K + k);
++            for (int i = 0; i < Rows; ++i) sums[i][j] = wasm_f32x4_add(sums[i][j], wasm_f32x4_mul(x[i], w));
+         }
+     }
++    float dots[Rows][Columns];
++    for (int i = 0; i < Rows; ++i) for (int j = 0; j < Columns; ++j) dots[i][j] = hsum_f32x4(sums[i][j]);
++    for (; k < K; ++k) for (int j = 0; j < Columns; ++j) {
++        const float w = W::scalar(B[static_cast<size_t>(j) * K + k]);
++        for (int i = 0; i < Rows; ++i) dots[i][j] += A[static_cast<size_t>(i) * K + k] * w;
++    }
++    for (int i = 0; i < Rows; ++i) for (int j = 0; j < Columns; ++j) {
++        const float offset = bias ? bias[j] : 0.0f;
++        float& out = C[static_cast<size_t>(i) * N + j];
++        out = add_to_c ? out + (dots[i][j] + offset) : dots[i][j] + offset;
++    }
+ }
+-
+-void gemm_nt_f32_bf16_impl(
+-    int32_t M, int32_t N, int32_t K,
+-    const float* A, const uint16_t* B, const float* bias, float* C, bool add_to_c
+-) {
+-    for (int32_t m = 0; m < M; ++m) {
+-        const float* a0 = A + static_cast<size_t>(m) * K;
+-        float* c0 = C + static_cast<size_t>(m) * N;
+-        for (int32_t n = 0; n < N; ++n) {
+-            const uint16_t* b = B + static_cast<size_t>(n) * K;
+-            v128_t s = wasm_f32x4_splat(0.0f);
+-            int32_t k = 0;
+-            for (; k + 8 <= K; k += 8) {
+-                v128_t u16 = wasm_v128_load(b + k);
+-                v128_t lo = wasm_i32x4_shl(wasm_u32x4_extend_low_u16x8(u16), 16);
+-                v128_t hi = wasm_i32x4_shl(wasm_u32x4_extend_high_u16x8(u16), 16);
+-                s = wasm_f32x4_add(s, wasm_f32x4_mul(wasm_v128_load(a0 + k), lo));
+-                s = wasm_f32x4_add(s, wasm_f32x4_mul(wasm_v128_load(a0 + k + 4), hi));
+-            }
+-            float r = hsum_f32x4(s);
+-            for (; k < K; ++k) r += a0[k] * bf16_to_f32(b[k]);
+-            float bv_bias = bias ? bias[n] : 0.0f;
+-            c0[n] = add_to_c ? (c0[n] + r + bv_bias) : (r + bv_bias);
+-        }
++template<class W, int Rows>
++void wasm_rows(int32_t N, int32_t K, const float* A, const typename W::Element* B, const float* bias, float* C, bool add_to_c) {
++    int32_t n = 0;
++    for (; n + 4 <= N; n += 4) wasm_tile<W, Rows, 4>(N, K, A, B + static_cast<size_t>(n) * K, bias ? bias + n : nullptr, C + n, add_to_c);
++    for (; n < N; ++n) wasm_tile<W, Rows, 1>(N, K, A, B + static_cast<size_t>(n) * K, bias ? bias + n : nullptr, C + n, add_to_c);
++}
++template<class W>
++void wasm_gemm(int32_t M, int32_t N, int32_t K, const float* A, const typename W::Element* B, const float* bias, float* C, bool add_to_c) {
++    for (; M >= 4; M -= 4) { wasm_rows<W, 4>(N, K, A, B, bias, C, add_to_c); A += 4 * static_cast<size_t>(K); C += 4 * static_cast<size_t>(N); }
++    switch (M) {
++        case 3: wasm_rows<W, 3>(N, K, A, B, bias, C, add_to_c); break;
++        case 2: wasm_rows<W, 2>(N, K, A, B, bias, C, add_to_c); break;
++        case 1: wasm_rows<W, 1>(N, K, A, B, bias, C, add_to_c); break;
+     }
+ }
++void gemm_nt_f32_f32_impl(int32_t M, int32_t N, int32_t K, const float* A, const float* B, const float* bias, float* C, bool add_to_c) {
++    wasm_gemm<WF32>(M, N, K, A, B, bias, C, add_to_c);
++}
++void gemm_nt_f32_bf16_impl(int32_t M, int32_t N, int32_t K, const float* A, const uint16_t* B, const float* bias, float* C, bool add_to_c) {
++    wasm_gemm<WBF16>(M, N, K, A, B, bias, C, add_to_c);
++}
+ 
+ #elif defined(__aarch64__) && defined(__ARM_NEON)
+ // AArch64 (Apple Silicon and others). The same Rows x Columns register tile as the AVX-512 kernels: each

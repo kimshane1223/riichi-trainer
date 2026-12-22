@@ -1,5 +1,7 @@
-// 리치마작 연습 — 1단계: kobalab 엔진 + 2D 마작탁 + 사람 1명/AI 3명
+// 리치마작 연습 — 2단계: kobalab 엔진 + 2D 마작탁 + 사람 1명 / Miai AI 3명 + Miai 추천
 import { WIND, SAY, yaku, pingju, limitName } from "./ko.js";
+import { createEngine } from "../miai/client.js";
+import { makeMiaiPlayer, Advisor, withCtxCapture } from "./players.js";
 
 const $ = (id) => document.getElementById(id);
 const stage = $("stage");
@@ -87,7 +89,15 @@ const place = (node, [x, y, r]) => { node.classList.add("seat"); node.style.tran
 class Human extends Majiang.Player {
   constructor() { super(); this.pending = null; this.sel = null; this.mode = "normal"; }
   reply(r) { const cb = this.pending?.cb; this.pending = null; this.sel = null; this.mode = "normal"; clearUI(); if (cb) cb(r); render(); }
-  action(msg, callback) { this._cbNow = callback; super.action(msg, callback); }
+  action(msg, callback) {
+    this._cbNow = callback; this.advice = null; this.adviceRes = null;
+    super.action(msg, callback);
+    if (advisor) {
+      const pid = this.pending ? this.pending.id : 0;
+      advisor.observe(this, msg, pid, this._ctx);
+      advTrace.push({ obs: advisor.seq, msg: Object.keys(msg)[0], pid }); if (advTrace.length > 60) advTrace.shift();
+    }
+  }
   wait(kind, data) { this.pending = { kind, cb: this._callback, id: ++pendingSeq, ...data }; render(); }
   action_kaiju() { this._callback(); }
   action_qipai() { this._callback(); }
@@ -126,6 +136,8 @@ class Human extends Majiang.Player {
   action_jieju(paipu) { this._callback(); }
 }
 
+const HumanC = withCtxCapture(Human);
+
 // ---------- 상태 ----------
 let pendingSeq = 0;
 let game = null, human = null, lastDapai = null, sayTimer = null;
@@ -145,6 +157,7 @@ function draw() {
   const bao = md.shan.baopai;
   $("info").innerHTML = `${WIND[md.zhuangfeng]}${md.jushu + 1}국 · ${md.changbang}본장 · 공탁 ${md.lizhibang}`;
   const dora = el("dora"); for (let i = 0; i < 5; i++) dora.append(tile(bao[i] || "_")); $("info").append(dora);
+  const stx = statusText(); if (stx) { const sl = el("stat" + (stx.warn ? " warn" : "")); sl.textContent = stx.text; $("info").append(sl); }
   // 중앙
   const b = $("board"); b.innerHTML = "";
   b.append(el("c", [document.createTextNode(`${WIND[md.zhuangfeng]} ${md.jushu + 1}국`)]));
@@ -184,7 +197,8 @@ function draw() {
     if (allowed && !ok) t.classList.add("off");
     if (human.sel === key) t.classList.add("sel");
     const adv = human.advice;
-    if (settings.advice && adv && adv.kind === "dapai" && ok && adv.p === p && (!!adv.tsumogiri === isZimo || !tiles.includes(p) || !zimo)) {
+    const advTile = adv && ((adv.kind === "dapai" && human.mode !== "lizhi") || (adv.kind === "lizhi" && human.mode === "lizhi"));
+    if (settings.advice && advTile && ok && adv.p === p && (!!adv.tsumogiri === isZimo || !tiles.includes(p) || !zimo)) {
       t.classList.add("adv"); t.append(el("arrow"));
       if (human.sel === key) t.append(Object.assign(el("check"), { textContent: "✓" }));
     }
@@ -209,7 +223,7 @@ function btn(label, cls, fn, advKey) {
 }
 function chooser(list, make) {
   const c = $("chooser"); c.innerHTML = "";
-  for (const m of list) { const o = el("opt", [meld(m)]); o.onclick = (e) => { e.stopPropagation(); human.reply(make(m)); }; c.append(o); }
+  for (const m of list) { const o = el("opt", [meld(m)]); if (settings.advice && human.advice && human.advice.m === m) o.classList.add("adv"); o.onclick = (e) => { e.stopPropagation(); human.reply(make(m)); }; c.append(o); }
 }
 function drawButtons() {
   const P = human.pending, bx = $("buttons"); bx.innerHTML = "";
@@ -280,10 +294,11 @@ function showEnd(paipu) {
 $("menuBtn").onclick = (e) => {
   e.stopPropagation();
   const d = dialog(`<h2>메뉴</h2>
-    <label><input type="checkbox" id="optAdv" ${settings.advice ? "checked" : ""}> Miai 어드바이스 <span class="muted">(2단계에서 연결)</span></label>
+    <label><input type="checkbox" id="optAdv" ${settings.advice ? "checked" : ""}> Miai 추천 표시</label>
     <label><input type="checkbox" id="optFast" ${settings.speed === 1 ? "checked" : ""}> 상대 진행 빠르게</label>
-    <div class="muted">4인 동풍전 · 적도라 3장 · 상대 AI 3명 (현재 kobalab AI, 2단계에서 Miai로 교체)</div>`,
-    [["새 대국", newGame], ["닫기", () => {}]]);
+    <div class="muted">4인 동풍전 · 적도라 3장 · 상대 ${opponentKind === "miai" ? "Miai AI" : "kobalab AI"} 3명</div>
+    <div class="muted">${CREDIT}</div>`,
+    [["새 대국", newGame], ["디버그", showDebug], ["닫기", () => {}]]);
   d.querySelector("#optAdv").onchange = (ev) => { settings.advice = ev.target.checked; saveSettings(); render(); };
   d.querySelector("#optFast").onchange = (ev) => { settings.speed = ev.target.checked ? 1 : 2; saveSettings(); if (game) game.speed = settings.speed; };
 };
@@ -293,12 +308,17 @@ function newGame() {
   if (game) game.stop();
   $("overlay").classList.remove("on"); clearUI(); lastDapai = null;
   const rule = Majiang.rule({ "場数": 1 });
-  human = new Human();
+  human = new HumanC();
   human.view = {
     kaiju() { render(); }, redraw() { render(); }, summary() {},
     update(msg) { if (msg.dapai) lastDapai = { l: msg.dapai.l }; if (msg.zimo || msg.gangzimo) human.advice = null; render(); },
   };
-  const players = [human, new MajiangAI(), new MajiangAI(), new MajiangAI()];
+  opponentKind = engine && engine.status.state === "ready" ? "miai" : "kobalab";
+  advisor = opponentKind === "miai" ? new Advisor(Majiang, engine, onAdvice, logError) : null;
+  adviceBroken = false; fallbackLog.length = 0;
+  const Opp = opponentKind === "miai" ? MiaiPlayer : MajiangAI;
+  opponents = [new Opp(), new Opp(), new Opp()];
+  const players = [human, ...opponents];
   game = new Majiang.Game(players, (paipu) => showEnd(paipu), rule);
   game._model.player = ["나", "AI 1", "AI 2", "AI 3"];
   game.view = { kaiju() {}, redraw() {}, update() {}, summary() {}, say: (name, l) => say(name, l) };
@@ -306,4 +326,58 @@ function newGame() {
   game.kaiju();
   window.__game = game; window.__human = human;
 }
-dialog(`<h2>리치마작 연습</h2><div class="muted">4인 동풍전 · 적도라 · 상대 AI 3명<br>패를 한 번 누르면 선택, 한 번 더 누르면 버립니다.</div>`, [["대국 시작", newGame]]);
+// ---------- Miai ----------
+const CREDIT = `AI·추천: <a href="https://riichi.miai.moe/" target="_blank" rel="noopener">Miai Mahjong by nanomena</a> (Miai Model License 1.0) · 엔진 Mikiri(MIT) · <a href="miai/LICENSES.txt" target="_blank">라이선스</a>`;
+let engine = null, advisor = null, opponentKind = "kobalab", opponents = [], adviceBroken = false, lastAdvice = null;
+const fallbackLog = []; window.__fb = fallbackLog;
+const MiaiPlayer = makeMiaiPlayer(Majiang, MajiangAI, { feed: (seat, ev) => engine.feed(seat, ev) }, (e) => { fallbackLog.push(e); render(); });
+function logError(e) { fallbackLog.push(e); }
+const advTrace = []; window.__advTrace = advTrace;
+function onAdvice(seq, adv, res) {
+  advTrace.push({ seq, cur: advisor && advisor.seq, pid: human && human.pending && human.pending.id, apid: advisor && advisor.pendingId, kind: adv && adv.kind, reply: res && res.reply && res.reply.type }); if (advTrace.length > 60) advTrace.shift();
+  if (!human || !advisor || seq !== advisor.seq) return; // 지난 차례의 추천은 버린다
+  if (adv === null) { adviceBroken = true; human.advice = null; render(); return; }
+  adviceBroken = false;
+  if (!human.pending || human.pending.id !== advisor.pendingId) return;
+  human.advice = adv; human.adviceRes = res; lastAdvice = { adv, res, at: Date.now() }; render();
+}
+function statusText() {
+  if (!engine) return null;
+  const s = engine.status;
+  if (s.state === "loading") return { text: s.stage === "download" ? `Miai 모델 받는 중 ${s.pct}%` : "Miai 준비 중" };
+  if (opponentKind !== "miai") return { text: s.state === "failed" ? "Miai 사용 불가 · 상대 kobalab AI · 추천 없음" : "상대 kobalab AI · 추천 없음 (새 대국부터 Miai)", warn: s.state === "failed" };
+  const fb = opponents.reduce((a, o) => a + (o.stats ? o.stats.fallback : 0), 0);
+  const parts = [];
+  if (fb) parts.push(`상대 판단 ${fb}회 kobalab 대체`);
+  if (adviceBroken) parts.push("추천 오류로 표시 중단");
+  if (!settings.advice) parts.push("추천 꺼짐");
+  return parts.length ? { text: "Miai · " + parts.join(" · "), warn: fb > 0 || adviceBroken } : { text: "Miai" };
+}
+async function showDebug() {
+  const st = engine ? await engine.stats() : null;
+  const r = lastAdvice && lastAdvice.res;
+  const top = r && r.top_k ? r.top_k.map((c) => `<tr><td>${c.label}</td><td>${(c.prob * 100).toFixed(1)}%</td></tr>`).join("") : "<tr><td colspan=2>아직 없음</td></tr>";
+  const lg = engine ? engine.log : [];
+  const pr = lg.filter((x) => x.priority && !x.error), ot = lg.filter((x) => !x.priority && !x.error);
+  const p95 = (a) => { if (!a.length) return "-"; const v = a.map((x) => x.ms + (x.waitMs || 0)).sort((x, y) => x - y); return v[Math.min(v.length - 1, Math.floor(v.length * 0.95))].toFixed(0) + "ms"; };
+  const avg = (a) => a.length ? (a.reduce((s, x) => s + x.ms, 0) / a.length).toFixed(0) + "ms" : "-";
+  const info = engine && engine.status.info;
+  const errs = fallbackLog.slice(-6).map((e) => `<div class="muted">${e.advisor ? "추천" : "AI"} 좌석${e.seat}: ${e.error}</div>`).join("") || '<div class="muted">없음</div>';
+  dialog(`<h2>디버그</h2>
+    <div class="muted">마지막 추천 후보 (모델 선택 확률, 승률 아님)</div><table>${top}</table>
+    <div class="muted">추천 처리 평균 ${avg(pr)} · 대기 포함 P95 ${p95(pr)} (n=${pr.length})<br>상대 세션 처리 평균 ${avg(ot)} · 대기 포함 P95 ${p95(ot)} (n=${ot.length})</div>
+    <div class="muted">모델: ${info ? `${info.from} · 준비 ${info.ms}ms · 체크섬 ${info.sha}` : engine ? engine.status.state + " " + (engine.status.error || "") : "-"} · WASM ${st ? st.memMB : "-"}MB · 대기열 ${st ? st.queued.join("/") : "-"}</div>
+    <div class="muted">대체·오류 기록 (${fallbackLog.length}건)</div>${errs}`, [["닫기", () => {}]]);
+}
+function startScreen() {
+  const s = engine.status;
+  const ready = s.state === "ready", failed = s.state === "failed";
+  const msg = ready ? "Miai 준비 완료" : failed ? `Miai를 불러오지 못했습니다 (${s.error}). 상대는 kobalab AI, 추천 없이 진행합니다.` : (s.stage === "download" ? `Miai 모델 받는 중 ${s.pct}% (처음 한 번, 약 41MB)` : "Miai 준비 중");
+  dialog(`<h2>리치마작 연습</h2><div class="muted">4인 동풍전 · 적도라 · 상대 AI 3명<br>패를 한 번 누르면 선택, 한 번 더 누르면 버립니다.</div><div id="loadMsg">${msg}</div><div class="muted">${CREDIT}</div>`,
+    [[ready || failed ? "대국 시작" : "기다리지 않고 시작 (kobalab AI)", newGame]]);
+}
+engine = createEngine(() => {
+  if (!game) { const lm = document.getElementById("loadMsg"); if (lm && engine.status.state === "loading") lm.textContent = engine.status.stage === "download" ? `Miai 모델 받는 중 ${engine.status.pct}% (처음 한 번, 약 41MB)` : "Miai 준비 중"; else if (lm) startScreen(); }
+  render();
+});
+startScreen();

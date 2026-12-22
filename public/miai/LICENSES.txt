@@ -1,0 +1,19 @@
+리치마작 연습 — 사용한 구성 요소와 라이선스
+
+1) AI 모델: Miai Mahjong by nanomena — https://riichi.miai.moe/
+   파일: miai/model-4p-2612.safetensors.gz (riichi-4p-2612.safetensors를 gzip으로 압축)
+   원본 SHA-256: 00c647edef44bccef45b5df36ee5f2181fc6070bd26253968461dcb3892bae04
+   (https://github.com/nanomena/mikiri/releases/tag/v2612 의 SHA256SUMS와 일치)
+   라이선스: Miai Model License 1.0 — 원문 miai/MODEL-LICENSE.txt (v2612 릴리스 원문과 동일)
+   모델은 앱 소스와 별도의 라이선스를 따릅니다.
+
+2) 추론 엔진: Mikiri — https://github.com/nanomena/mikiri (MIT, 원문 miai/MIKIRI-LICENSE.txt)
+   빌드: 공식 커밋 5437f90729039208f87f6202024e7c02d82fdf59, bindings/web/build_wasm.sh, Emscripten 7.0.5
+   로컬 수정: WASM SIMD 행렬 곱을 저장소의 ARM NEON 4x4 타일 방식으로 옮김 (vendor-src/mikiri-wasm-gemm.patch)
+   검증: 기존 12개 상황에서 1순위 행동·후보 집합 12/12 일치
+
+3) 대국 엔진: kobalab majiang-core, majiang-ai (MIT) — vendor-src 안의 LICENSE
+
+4) 패 그림: FluffyStuff riichi-mahjong-tiles (CC0 / Public Domain) — https://github.com/FluffyStuff/riichi-mahjong-tiles
+
+5) 그 밖의 앱 코드와 화면: 이 저장소 작성분
