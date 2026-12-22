@@ -16,6 +16,6 @@ export async function createMikiriOfficial(moduleUrl) {
     createSession(seat, eastOnly = 1, topK = 8) { const s = withText("B", (b) => M._mikiri_session_create_v2(model, seat, eastOnly, b, topK)); if (!s) throw new Error(lastErr()); return s; },
     destroySession(s) { M._mikiri_session_destroy(s); },
     resetHand(s) { M._mikiri_session_reset_hand(s); },
-    feed(s, ev) { const out = withText(JSON.stringify(ev), (q) => M._mikiri_session_feed_json(s, q, 0)); if (!out) throw new Error(lastErr() + " @ " + JSON.stringify(ev)); return JSON.parse(M.UTF8ToString(out)); },
+    feed(s, ev, outcome = 0) { const out = withText(JSON.stringify(ev), (q) => M._mikiri_session_feed_json(s, q, outcome ? 1 : 0)); if (!out) throw new Error(lastErr() + " @ " + JSON.stringify(ev)); return JSON.parse(M.UTF8ToString(out)); },
   };
 }

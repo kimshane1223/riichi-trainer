@@ -27,7 +27,7 @@ export function createEngine(onStatus) {
     feed(seat, events, opts = {}) {
       if (st.state !== "ready") return Promise.reject(new Error("Miai 준비 안 됨"));
       const id = ++seq;
-      return new Promise((res, rej) => { waiting.set(id, { res, rej, seat, priority: !!opts.priority }); w.postMessage({ type: "feed", id, seat, events, priority: !!opts.priority }); });
+      return new Promise((res, rej) => { waiting.set(id, { res, rej, seat, priority: !!opts.priority }); w.postMessage({ type: "feed", id, seat, events, priority: !!opts.priority, outcome: !!opts.outcome }); });
     },
     stats() { return new Promise((res) => { waiting.set("stats", { res }); w.postMessage({ type: "stats" }); }); },
   };

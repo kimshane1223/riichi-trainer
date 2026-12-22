@@ -92,7 +92,7 @@ function pump() {
   const job = queues[seat].shift();
   const t = performance.now();
   try {
-    const res = pool.feed(seat, job.events);
+    const res = pool.feed(seat, job.events, job.outcome);
     post({ type: "result", id: job.id, res, ms: +(performance.now() - t).toFixed(1), waitMs: +(t - job.t).toFixed(1) });
   } catch (e) {
     post({ type: "result", id: job.id, error: String(e.message || e).slice(0, 300), ms: +(performance.now() - t).toFixed(1) });
@@ -106,7 +106,7 @@ self.onmessage = async (e) => {
     try { await init(); } catch (err) { post({ type: "fail", error: String(err.message || err) }); }
   } else if (m.type === "feed") {
     if (!pool) return post({ type: "result", id: m.id, error: "모델 준비 전" });
-    queues[m.seat].push({ id: m.id, events: m.events, t: performance.now() });
+    queues[m.seat].push({ id: m.id, events: m.events, outcome: !!m.outcome, t: performance.now() });
     if (m.priority) prioritySeat = m.seat;
     schedule();
   } else if (m.type === "stats") {

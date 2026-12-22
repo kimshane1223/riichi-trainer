@@ -93,3 +93,20 @@ html, body { margin: 0; height: 100%; background: #062523; overflow: hidden; fon
 #info .stat.warn { color: #ffcf6e; }
 .dlg a { color: #7fe3c8; }
 .dlg table td { padding: 1px 8px 1px 0; font-size: 13px; }
+
+/* 한 줄 코칭 카드: 손패 왼쪽 위 빈 공간. 조작을 가로채지 않는다. */
+#coach { position: absolute; left: 40px; top: 288px; width: 284px; height: 58px; padding: 5px 10px 5px 12px; border-left: 5px solid #7f9c95; border-radius: 8px; background: rgba(4,28,26,.55); pointer-events: none; opacity: 0; transition: opacity .12s; white-space: nowrap; overflow: hidden; }
+#coach.on { opacity: 1; }
+#coach .l1 { display: flex; gap: 8px; align-items: center; height: 23px; font-size: 16px; color: #b9d3cc; }
+#coach .st { font-size: 19px; font-weight: 800; color: #fff; }
+#coach .rk { font-size: 15px; padding: 0 6px; line-height: 20px; border-radius: 6px; background: rgba(255,255,255,.12); color: #eaf3ef; }
+#coach .rk.hi { background: #ff9f5a; color: #2a1400; font-weight: 700; }
+#coach .rk.ok { background: #3ee8c0; color: #063; font-weight: 700; }
+#coach .l2 { font-size: 19px; line-height: 25px; }
+#coach.attack { border-left-color: #3ee8c0; } #coach.careful { border-left-color: #ffcf6e; } #coach.defend { border-left-color: #ff9f5a; }
+#coach.cmp { background: rgba(28,52,96,.62); }
+#coach.flash { animation: coachflash .9s ease-out 1; }
+@keyframes coachflash { 0%, 45% { box-shadow: 0 0 0 3px #ffe680; } 100% { box-shadow: 0 0 0 3px transparent; } }
+.dlg .modes { display: flex; gap: 8px; }
+.dlg .modes label { flex: 1; word-break: keep-all; align-items: flex-start; margin: 4px 0; padding: 8px; border: 1px solid #c9c2ab; border-radius: 8px; }
+.dlg .modes b { display: block; font-size: 17px; } .dlg .modes small { font-size: 13px; color: #5c6b67; }

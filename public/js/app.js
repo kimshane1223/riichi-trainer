@@ -1,7 +1,8 @@
-// 리치마작 연습 — 2단계: kobalab 엔진 + 2D 마작탁 + 사람 1명 / Miai AI 3명 + Miai 추천
+// 리치마작 연습 — 3단계: kobalab 엔진 + 2D 마작탁 + 사람 1명 / Miai AI 3명 + Miai 추천 + 한 줄 코칭
 import { WIND, SAY, yaku, pingju, limitName } from "./ko.js";
 import { createEngine } from "../miai/client.js";
 import { makeMiaiPlayer, Advisor, withCtxCapture } from "./players.js";
+import { Coach } from "./coach.js";
 
 const $ = (id) => document.getElementById(id);
 const stage = $("stage");
@@ -88,9 +89,10 @@ const place = (node, [x, y, r]) => { node.classList.add("seat"); node.style.tran
 // ---------- 사람 플레이어 ----------
 class Human extends Majiang.Player {
   constructor() { super(); this.pending = null; this.sel = null; this.mode = "normal"; }
-  reply(r) { const cb = this.pending?.cb; this.pending = null; this.sel = null; this.mode = "normal"; clearUI(); if (cb) cb(r); render(); }
+  reply(r) { noteAfter(this, r); const cb = this.pending?.cb; this.pending = null; this.sel = null; this.mode = "normal"; clearUI(); if (cb) cb(r); render(); }
   action(msg, callback) {
-    this._cbNow = callback; this.advice = null; this.adviceRes = null;
+    this._cbNow = callback; this.advice = null; this.adviceRes = null; this.coached = null;
+    try { coach.observe(msg); if (msg.qipai) this.note = ""; } catch (e) { logError({ seat: 0, advisor: true, error: "해설 " + e.message }); }
     super.action(msg, callback);
     if (advisor) {
       const pid = this.pending ? this.pending.id : 0;
@@ -98,7 +100,7 @@ class Human extends Majiang.Player {
       advTrace.push({ obs: advisor.seq, msg: Object.keys(msg)[0], pid }); if (advTrace.length > 60) advTrace.shift();
     }
   }
-  wait(kind, data) { this.pending = { kind, cb: this._callback, id: ++pendingSeq, ...data }; render(); }
+  wait(kind, data) { this.pending = { kind, cb: this._callback, id: ++pendingSeq, ...data }; this.note = ""; render(); }
   action_kaiju() { this._callback(); }
   action_qipai() { this._callback(); }
   action_zimo(zimo, gangzimo) {
@@ -139,9 +141,14 @@ class Human extends Majiang.Player {
 const HumanC = withCtxCapture(Human);
 
 // ---------- 상태 ----------
-let pendingSeq = 0;
+let pendingSeq = 0, gameRule = null;
 let game = null, human = null, lastDapai = null, sayTimer = null;
 const settings = JSON.parse(localStorage.getItem("mj.settings") || '{"advice":true,"speed":2}');
+// 도움 방식: learn(바로 보기) / train(고른 뒤 보기) / real(숨김). 예전에 추천을 꺼 둔 설정은 실전 모드로 이어받는다.
+if (!["learn", "train", "real"].includes(settings.mode)) settings.mode = settings.advice === false ? "real" : "learn";
+const MODES = { learn: ["학습", "추천과 해설을 바로 보여 줘요"], train: ["훈련", "패를 고르면 추천을 보여 줘요"], real: ["실전", "추천과 해설을 숨겨요"] };
+// 지금 추천을 보여도 되는지
+const showAdv = () => settings.mode === "learn" || (settings.mode === "train" && !!human && !!human.pending && human.revealed === human.pending.id);
 const saveSettings = () => localStorage.setItem("mj.settings", JSON.stringify(settings));
 
 function clearUI() { $("buttons").innerHTML = ""; $("chooser").innerHTML = ""; }
@@ -198,14 +205,14 @@ function draw() {
     if (human.sel === key) t.classList.add("sel");
     const adv = human.advice;
     const advTile = adv && ((adv.kind === "dapai" && human.mode !== "lizhi") || (adv.kind === "lizhi" && human.mode === "lizhi"));
-    if (settings.advice && advTile && ok && adv.p === p && (!!adv.tsumogiri === isZimo || !tiles.includes(p) || !zimo)) {
+    if (showAdv() && advTile && ok && adv.p === p && (!!adv.tsumogiri === isZimo || !tiles.includes(p) || !zimo)) {
       t.classList.add("adv"); t.append(el("arrow"));
       if (human.sel === key) t.append(Object.assign(el("check"), { textContent: "✓" }));
     }
     t.onclick = (e) => {
       e.stopPropagation(); if (!ok) return;
       if (human.sel === key) human.reply({ dapai: reply + (human.mode === "lizhi" ? "*" : "") });
-      else { human.sel = key; render(); }
+      else { human.sel = key; human.selTile = p; human.revealed = human.pending.id; render(); }
     };
     return t;
   };
@@ -213,17 +220,18 @@ function draw() {
   if (zimo) hand.append(mk(zimo, true));
   const mm = $("mymelds"); mm.innerHTML = ""; if (sp._fulou.length) mm.append(melds(sp._fulou));
   drawButtons();
+  drawCoach();
   stage.dataset.pid = human.pending ? human.pending.id : "";
 }
 
 function btn(label, cls, fn, advKey) {
   const b = document.createElement("button"); b.textContent = label; b.className = cls;
-  if (settings.advice && human.advice && human.advice.kind === advKey) b.classList.add("adv");
+  if (showAdv() && human.advice && human.advice.kind === advKey) b.classList.add("adv");
   b.onclick = (e) => { e.stopPropagation(); fn(); }; return b;
 }
 function chooser(list, make) {
   const c = $("chooser"); c.innerHTML = "";
-  for (const m of list) { const o = el("opt", [meld(m)]); if (settings.advice && human.advice && human.advice.m === m) o.classList.add("adv"); o.onclick = (e) => { e.stopPropagation(); human.reply(make(m)); }; c.append(o); }
+  for (const m of list) { const o = el("opt", [meld(m)]); if (showAdv() && human.advice && human.advice.m === m) o.classList.add("adv"); o.onclick = (e) => { e.stopPropagation(); human.reply(make(m)); }; c.append(o); }
 }
 function drawButtons() {
   const P = human.pending, bx = $("buttons"); bx.innerHTML = "";
@@ -241,6 +249,37 @@ function drawButtons() {
     if (P.chi.length) bx.append(btn("치", "", () => P.chi.length === 1 ? human.reply({ fulou: P.chi[0] }) : chooser(P.chi, (m) => ({ fulou: m })), "chi"));
     bx.append(btn("스킵", "skip", () => human.reply(P.pass), "none"));
   }
+}
+// ---------- 한 줄 코칭 ----------
+let coach = new Coach(Majiang), flashed = 0;
+const ADV_NAME = { hule: "화료", lizhi: "리치", gang: "깡", daiminkan: "깡", pon: "퐁", chi: "치", none: "스킵", pingju: "유국" };
+// 훈련 모드에서 버튼으로 바로 결정한 경우, 추천이 달랐으면 다음 차례 전까지 알려 준다.
+function noteAfter(h, r) {
+  const a = h.advice, P = h.pending; h.note = "";
+  if (settings.mode !== "train" || !a || !P || h.revealed === P.id || P.lizhiAuto) return;
+  const did = !r || r.daopai ? "none" : r.hule ? "hule" : r.fulou ? (/^[mpsz](\d)\1/.test(r.fulou.replace(/0/g, "5")) ? (r.fulou.match(/\d/g).length === 4 ? "daiminkan" : "pon") : "chi") : r.gang ? "gang" : "";
+  if (P.kind === "call" && did !== a.kind) h.note = `추천은 ${ADV_NAME[a.kind]}${/[화료치]$/.test(ADV_NAME[a.kind]) ? "였어요" : "이었어요"}`;
+}
+function coachCard() {
+  if (settings.mode === "real" || !advisor) return null;
+  const P = human.pending;
+  if (!P) { const w = human._model.shoupai[human._menfeng] ? coach.waiting(human) : null; return human.note ? { ...(w || { head: "", label: "" }), text: human.note } : w; }
+  if (P.lizhiAuto || !human.advice) return null;
+  if (P.kind === "call") return showAdv() ? coach.callText(human, human.advice, P) : null;
+  const a = human.coached; if (!a) return null;
+  if (!showAdv()) return { head: coach.card(a, null).head, label: "", text: "먼저 골라 보세요" };
+  return { ...coach.card(a, human.sel ? human.selTile : null, human.mode === "lizhi"), flash: a.changed ? P.id : 0 };
+}
+function drawCoach() {
+  const box = $("coach"); let c = null;
+  try { c = coachCard(); } catch (e) { logError({ seat: 0, advisor: true, error: "해설 " + e.message }); } // 해설 오류가 대국을 막지 않게 한다
+  box.className = c && c.text ? "on " + (c.state || "") + (c.compare ? " cmp" : "") : "";
+  if (!c || !c.text) return;
+  const l1 = box.firstElementChild; l1.innerHTML = "";
+  for (const [cls, v] of [["st", c.label], ["hd", c.head], ["rk" + (c.risk === "위험" ? " hi" : c.risk === "안전" ? " ok" : ""), c.risk]]) if (v) { const s = document.createElement("span"); s.className = cls; s.textContent = v; l1.append(s); }
+  box.lastElementChild.textContent = c.text;
+  if (c.flash && c.flash !== flashed) { flashed = c.flash; box.classList.remove("flash"); void box.offsetWidth; box.classList.add("flash"); }
+  else if (c.flash && c.flash === flashed) box.classList.add("flash");
 }
 stage.addEventListener("click", () => { if (human && human.sel) { human.sel = null; render(); } });
 
@@ -294,12 +333,12 @@ function showEnd(paipu) {
 $("menuBtn").onclick = (e) => {
   e.stopPropagation();
   const d = dialog(`<h2>메뉴</h2>
-    <label><input type="checkbox" id="optAdv" ${settings.advice ? "checked" : ""}> Miai 추천 표시</label>
+    <div class="modes">${Object.entries(MODES).map(([k, [n, d]]) => `<label><input type="radio" name="mode" value="${k}" ${settings.mode === k ? "checked" : ""}><span><b>${n}</b><small>${d}</small></span></label>`).join("")}</div>
     <label><input type="checkbox" id="optFast" ${settings.speed === 1 ? "checked" : ""}> 상대 진행 빠르게</label>
     <div class="muted">4인 동풍전 · 적도라 3장 · 상대 ${opponentKind === "miai" ? "Miai AI" : "kobalab AI"} 3명</div>
     <div class="muted">${CREDIT}</div>`,
     [["새 대국", newGame], ["디버그", showDebug], ["닫기", () => {}]]);
-  d.querySelector("#optAdv").onchange = (ev) => { settings.advice = ev.target.checked; saveSettings(); render(); };
+  d.querySelectorAll("[name=mode]").forEach((r) => { r.onchange = () => { settings.mode = r.value; settings.advice = r.value !== "real"; saveSettings(); render(); }; });
   d.querySelector("#optFast").onchange = (ev) => { settings.speed = ev.target.checked ? 1 : 2; saveSettings(); if (game) game.speed = settings.speed; };
 };
 
@@ -307,7 +346,8 @@ $("menuBtn").onclick = (e) => {
 function newGame() {
   if (game) game.stop();
   $("overlay").classList.remove("on"); clearUI(); lastDapai = null;
-  const rule = Majiang.rule({ "場数": 1 });
+  const rule = gameRule = Majiang.rule({ "場数": 1 });
+  coach = new Coach(Majiang);
   human = new HumanC();
   human.view = {
     kaiju() { render(); }, redraw() { render(); }, summary() {},
@@ -329,6 +369,7 @@ function newGame() {
 // ---------- Miai ----------
 const CREDIT = `AI·추천: <a href="https://riichi.miai.moe/" target="_blank" rel="noopener">Miai Mahjong by nanomena</a> (Miai Model License 1.0) · 엔진 Mikiri(MIT) · <a href="miai/LICENSES.txt" target="_blank">라이선스</a>`;
 let engine = null, advisor = null, opponentKind = "kobalab", opponents = [], adviceBroken = false, lastAdvice = null;
+const coachMs = [];
 const fallbackLog = []; window.__fb = fallbackLog;
 const MiaiPlayer = makeMiaiPlayer(Majiang, MajiangAI, { feed: (seat, ev) => engine.feed(seat, ev) }, (e) => { fallbackLog.push(e); render(); });
 function logError(e) { fallbackLog.push(e); }
@@ -339,7 +380,14 @@ function onAdvice(seq, adv, res) {
   if (adv === null) { adviceBroken = true; human.advice = null; render(); return; }
   adviceBroken = false;
   if (!human.pending || human.pending.id !== advisor.pendingId) return;
-  human.advice = adv; human.adviceRes = res; lastAdvice = { adv, res, at: Date.now() }; render();
+  human.advice = adv; human.adviceRes = res; human.coached = null;
+  const P = human.pending;
+  if ((P.kind === "zimo" || P.kind === "discard") && P.dapai && P.dapai.length) {
+    const t = performance.now();
+    try { human.coached = coach.onAdvice(human, P.dapai, adv, res, gameRule); } catch (e) { logError({ seat: 0, advisor: true, error: "해설 " + e.message }); }
+    coachMs.push(performance.now() - t); if (coachMs.length > 200) coachMs.shift();
+  }
+  lastAdvice = { adv, res, at: Date.now() }; render();
 }
 function statusText() {
   if (!engine) return null;
@@ -350,7 +398,7 @@ function statusText() {
   const parts = [];
   if (fb) parts.push(`상대 판단 ${fb}회 kobalab 대체`);
   if (adviceBroken) parts.push("추천 오류로 표시 중단");
-  if (!settings.advice) parts.push("추천 꺼짐");
+  if (settings.mode !== "learn") parts.push(MODES[settings.mode][0] + " 모드");
   return parts.length ? { text: "Miai · " + parts.join(" · "), warn: fb > 0 || adviceBroken } : { text: "Miai" };
 }
 async function showDebug() {
@@ -365,7 +413,7 @@ async function showDebug() {
   const errs = fallbackLog.slice(-6).map((e) => `<div class="muted">${e.advisor ? "추천" : "AI"} 좌석${e.seat}: ${e.error}</div>`).join("") || '<div class="muted">없음</div>';
   dialog(`<h2>디버그</h2>
     <div class="muted">마지막 추천 후보 (모델 선택 확률, 승률 아님)</div><table>${top}</table>
-    <div class="muted">추천 처리 평균 ${avg(pr)} · 대기 포함 P95 ${p95(pr)} (n=${pr.length})<br>상대 세션 처리 평균 ${avg(ot)} · 대기 포함 P95 ${p95(ot)} (n=${ot.length})</div>
+    <div class="muted">추천 처리 평균 ${avg(pr)} · 대기 포함 P95 ${p95(pr)} (n=${pr.length}) · 해설 계산 ${coachMs.length ? (coachMs.reduce((a, b) => a + b, 0) / coachMs.length).toFixed(1) : "-"}ms<br>상대 세션 처리 평균 ${avg(ot)} · 대기 포함 P95 ${p95(ot)} (n=${ot.length})</div>
     <div class="muted">모델: ${info ? `${info.from} · 준비 ${info.ms}ms · 체크섬 ${info.sha}` : engine ? engine.status.state + " " + (engine.status.error || "") : "-"} · WASM ${st ? st.memMB : "-"}MB · 대기열 ${st ? st.queued.join("/") : "-"}</div>
     <div class="muted">대체·오류 기록 (${fallbackLog.length}건)</div>${errs}`, [["닫기", () => {}]]);
 }

@@ -76,7 +76,7 @@ export class Advisor {
     if (!this.conv) return;
     this.pendingId = pendingId;
     const seq = ++this.seq, events = this.conv.convert(msg), ctx = ctxIn !== undefined ? ctxIn : player._ctx;
-    this.engine.feed(this.conv.seat, events, { priority: true }).then((res) => {
+    this.engine.feed(this.conv.seat, events, { priority: true, outcome: !!ctx && (ctx.kind === "zimo" || ctx.kind === "fulou") }).then((res) => {
       if (!ctx) return;
       if (res.skipped) throw new Error("세션 재동기화 대기");
       if (!res.acted) { if (ctx.kind === "dapai") return this.onAdvice(seq, { kind: "none" }, res); throw new Error("Miai가 판단하지 않음"); }
@@ -85,6 +85,7 @@ export class Advisor {
       this.ok = true;
       if (out.rank) this.log && this.log({ seat: this.conv.seat, advisor: true, second: true, error: `1순위 불가(${out.firstError}) → ${out.rank + 1}순위 ${out.label}` });
       const adv = toAdvice(out.reply, out.rank ? { reply: res.top_k[out.rank].mjai } : res); if (adv) adv.rank = out.rank;
+      if (res.wins) res.win = res.wins[out.rank || 0];
       this.onAdvice(seq, adv, res);
     }).catch((e) => { this.ok = false; this.log && this.log({ seat: this.conv.seat, advisor: true, error: String(e.message || e), detail: e.detail }); this.onAdvice(seq, null, null); });
     return seq;
