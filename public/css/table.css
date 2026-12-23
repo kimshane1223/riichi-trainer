@@ -67,10 +67,13 @@ html, body { margin: 0; height: 100%; background: #0a1424; overflow: hidden; fon
 #hand .t.link { box-shadow: 0 0 0 3px var(--warn), 0 4px 0 #baac8e; }
 #hand.low .t.sel { transform: translateY(-1px); } .tall #hand.low .t.sel { transform: translateY(-10px); }
 #hand .t.off { filter: brightness(.6); }
-#hand .t.adv { box-shadow: 0 0 0 3px var(--mint), 0 4px 0 #baac8e; }
-#hand .t.adv.sel { box-shadow: 0 0 0 3px var(--pick), 0 0 0 6px var(--mint), 0 4px 0 #baac8e; }
-#hand .t .arrow { position: absolute; left: 50%; top: -17px; transform: translateX(-50%); width: 0; height: 0; border-left: 8px solid transparent; border-right: 8px solid transparent; border-top: 11px solid var(--mint); }
-#hand .t .check { position: absolute; right: -6px; top: -5px; width: 20px; height: 20px; border-radius: 10px; background: var(--mint); color: #063; font: 700 14px/20px sans-serif; text-align: center; }
+/* 추천 표시: 패·버튼·선택지 안에 얹는 장식. 이 요소가 안 보여도 패·버튼은 그대로 보인다. */
+.mj-recommended { position: absolute; inset: 0; border-radius: inherit; box-shadow: 0 0 0 3px var(--mint); pointer-events: none; }
+.mj-recommended::before { content: ""; position: absolute; left: 50%; top: -17px; transform: translateX(-50%); border-left: 8px solid transparent; border-right: 8px solid transparent; border-top: 11px solid var(--mint); }
+.mj-recommended.mj-checked { inset: -3px; }
+.mj-recommended.mj-checked::before { display: none; }
+.mj-recommended.mj-checked::after { content: "✓"; position: absolute; right: -3px; top: -2px; width: 20px; height: 20px; border-radius: 10px; background: var(--mint); color: #063; font: 700 14px/20px sans-serif; text-align: center; }
+#chooser .mj-recommended { inset: -2px; box-shadow: inset 0 0 0 2px var(--mint); } #chooser .mj-recommended::before { display: none; }
 #mymelds { position: absolute; right: 12px; bottom: 6px; --w: 38px; }
 
 /* 버튼 */
@@ -79,10 +82,8 @@ html, body { margin: 0; height: 100%; background: #0a1424; overflow: hidden; fon
 #buttons button.skip { background: #4a5d7a; }
 #buttons button.hule { background: #cc3a31; }
 #buttons button.lizhi { background: #a85806; }
-#buttons button.adv { box-shadow: 0 0 0 3px var(--mint), 0 3px 0 rgba(0,0,0,.3); }
 #chooser { position: absolute; right: 12px; bottom: 156px; display: flex; gap: 10px; }
-#chooser .opt { display: flex; gap: 1px; padding: 6px; background: rgba(0,0,0,.45); border-radius: 8px; --w: 30px; border: 2px solid transparent; }
-#chooser .opt.adv { border-color: var(--mint); }
+#chooser .opt { position: relative; display: flex; gap: 1px; padding: 6px; background: rgba(0,0,0,.45); border-radius: 8px; --w: 30px; border: 2px solid transparent; }
 #menuBtn { position: absolute; right: 10px; top: 8px; width: 40px; height: 40px; border-radius: 20px; border: 0; background: rgba(13,27,47,.72); color: var(--ink); font-size: 20px; }
 #say { position: absolute; inset: 0; pointer-events: none; }
 #say div { position: absolute; font: 800 30px/1 -apple-system, sans-serif; color: #fff; text-shadow: 0 2px 8px #000, 0 0 14px rgba(255,200,60,.8); transform: translate(-50%, -50%); }
@@ -154,7 +155,6 @@ html, body { margin: 0; height: 100%; background: #0a1424; overflow: hidden; fon
 #modeBtn[hidden] { display: none; } #modeBtn b { font-size: 16px; } #modeBtn small { font-size: 12.5px; color: var(--muted); }
 #modeBtn.learn { border-color: var(--mint); } #modeBtn.train { border-color: var(--pick); }
 #buttons button { position: relative; }
-#buttons button.adv::before { content: ""; position: absolute; left: 50%; top: -16px; transform: translateX(-50%); border-left: 8px solid transparent; border-right: 8px solid transparent; border-top: 11px solid var(--mint); }
 .dlg .opts { display: flex; gap: 18px; align-items: center; } .dlg .opts label { margin: 5px 0; }
 
 /* 같은 패 장수, 저장, 알림 */

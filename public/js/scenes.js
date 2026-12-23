@@ -1,9 +1,9 @@
 // 판단 장면: 대국 중 결정 순간을 다시 불러올 수 있게 기록하고, 어려운 장면을 고른다. (브라우저·Deno 공용)
 // 장면은 "내가 받은 메시지"만 담는다. 상대 손패와 앞으로 나올 패는 처음부터 들어 있지 않다.
-import { base, tileName, COACH } from "./coach.js?v=9";
-import { yaku } from "./ko.js";
+import { base, tileName, COACH } from "./coach.js?v=10";
+import { yaku } from "./ko.js?v=10";
 
-export const SCENE_V = 1, APP_V = 8;
+export const SCENE_V = 1, APP_V = "8.1";
 export const KINDS = {
   discard: ["무엇을 버릴까", "속도는 비슷하고 장점이 엇갈려요"],
   push: ["밀까, 내릴까", "손은 가깝지만 위험한 패가 있어요"],

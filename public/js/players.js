@@ -1,5 +1,5 @@
 // Miai 상대 플레이어와 사용자 추천 연결 (브라우저·Deno 공용)
-import { Converter, chooseLegal, k2m } from "./mjai.js";
+import { Converter, chooseLegal, k2m } from "./mjai.js?v=10";
 
 // 이번 메시지가 이 플레이어의 판단을 요구하는지 (kobalab 기준)
 export function decisionCtx(player, msg) {

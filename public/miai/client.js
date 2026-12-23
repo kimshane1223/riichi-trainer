@@ -1,6 +1,6 @@
 // 메인 스레드 쪽 Miai 엔진 연결
 export function createEngine(onStatus) {
-  const w = new Worker(new URL("./worker.js?v=9", import.meta.url), { type: "module" });
+  const w = new Worker(new URL("./worker.js?v=10", import.meta.url), { type: "module" });
   const waiting = new Map();
   const log = []; // 최근 처리 기록 (디버그 화면용)
   let seq = 0;

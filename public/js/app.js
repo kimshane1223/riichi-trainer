@@ -1,10 +1,10 @@
 // 리치마작 연습 — 8단계: kobalab 엔진 + 2D 마작탁 + 사람 1명 / AI 3명(구성 선택) + Miai 추천 + 교육형 코칭 + 판단 훈련
-import { WIND, SAY, yaku, pingju, limitName } from "./ko.js";
-import { createEngine } from "../miai/client.js?v=9";
-import { makeMiaiPlayer, Advisor, withCtxCapture } from "./players.js";
-import { Coach, tileName, base } from "./coach.js?v=9";
-import { KINDS, Tape, Store, classify, makeScene, readReply, actName, sameAct, kobalabPick } from "./scenes.js?v=9";
-import { parseMeld, m2k } from "./mjai.js";
+import { WIND, SAY, yaku, pingju, limitName } from "./ko.js?v=10";
+import { createEngine } from "../miai/client.js?v=10";
+import { makeMiaiPlayer, Advisor, withCtxCapture } from "./players.js?v=10";
+import { Coach, tileName, base } from "./coach.js?v=10";
+import { KINDS, Tape, Store, classify, makeScene, readReply, actName, sameAct, kobalabPick, APP_V } from "./scenes.js?v=10";
+import { parseMeld, m2k } from "./mjai.js?v=10";
 
 const $ = (id) => document.getElementById(id);
 const stage = $("stage");
@@ -183,7 +183,7 @@ const oppName = (n) => (n === 3 ? "Miai 3명" : n ? `Miai ${n} · kobalab ${3 - 
 const showCut = () => !!settings.cut && settings.mode !== "real"; // 쯔모기리 구분은 학습·훈련에서만
 const saveSettings = () => localStorage.setItem("mj.settings", JSON.stringify(settings));
 
-function clearUI() { $("buttons").innerHTML = ""; $("chooser").innerHTML = ""; }
+function clearUI() { $("buttons").replaceChildren(); $("chooser").replaceChildren(); btnSpec = []; btnSig = ""; pick = null; }
 
 // ---------- 그리기 ----------
 let rq = 0;
@@ -228,39 +228,50 @@ function draw() {
   }
   // 내 손패
   const sp = md.shoupai[me], { tiles, zimo } = handTiles(sp);
-  const P = human.pending, hand = $("hand"); hand.innerHTML = "";
+  const P = human.pending, hand = $("hand");
   hand.className = md.he[me]._pai.length > 12 ? "low" : ""; // 내 버림패가 셋째 줄이면 선택한 패를 덜 들어 올린다
   const link = ((card && card.link) || []).slice(); // 선택하면 깨지는 연결패
   const allowed = P && (P.kind === "zimo" || P.kind === "discard") ? (human.mode === "lizhi" ? P.lizhi : P.dapai) || [] : null;
-  const mk = (p, isZimo, idx) => {
-    const t = tile(p, isZimo ? "zimo" : "");
-    const key = isZimo ? "z" : "h" + idx;
+  // 같은 차례에는 패 요소를 그대로 두고 표시만 바꾼다. 누르는 도중에 추천이 도착해도 터치가 끊기지 않는다.
+  const list = tiles.map((p, i) => [p, false, "h" + i]); if (zimo) list.push([zimo, true, "z"]);
+  const sig = (P ? P.id : 0) + ":" + list.map(([p, z]) => p + (z ? "z" : "")).join("");
+  if (sig !== handSig || hand.children.length !== list.length) { hand.replaceChildren(...list.map(([p]) => tile(p))); handSig = sig; }
+  const adv = human.advice, advTile = showAdv() && adv && ((adv.kind === "dapai" && human.mode !== "lizhi") || (adv.kind === "lizhi" && human.mode === "lizhi"));
+  list.forEach(([p, isZimo, key], i) => {
+    const t = hand.children[i], sel = human.sel === key;
     const reply = isZimo && allowed && allowed.includes(p + "_") ? p + "_" : p;
-    const ok = allowed && allowed.includes(reply);
-    if (allowed && !ok) t.classList.add("off");
-    if (human.sel === key) t.classList.add("sel");
-    else { const li = link.indexOf(p[1] === "0" ? p[0] + "5" : p); if (li >= 0) { link.splice(li, 1); t.classList.add("link"); } }
-    const adv = human.advice;
-    const advTile = adv && ((adv.kind === "dapai" && human.mode !== "lizhi") || (adv.kind === "lizhi" && human.mode === "lizhi"));
-    if (showAdv() && advTile && ok && adv.p === p && (!!adv.tsumogiri === isZimo || !tiles.includes(p) || !zimo)) {
-      t.classList.add("adv"); if (human.sel !== key) t.append(el("arrow")); // 고른 패는 체크 표시만 붙인다(장수 줄과 겹치지 않게)
-      else t.append(Object.assign(el("check"), { textContent: "✓" }));
-    }
+    const ok = !!allowed && allowed.includes(reply);
+    const li = sel ? -1 : link.indexOf(base(p)); if (li >= 0) link.splice(li, 1);
+    for (const [c, on] of [["zimo", isZimo], ["off", allowed && !ok], ["sel", sel], ["link", li >= 0], ["same", !!look && base(p) === look]]) t.classList.toggle(c, !!on);
+    recommend(t, advTile && ok && adv.p === p && (!!adv.tsumogiri === isZimo || !tiles.includes(p) || !zimo), sel); // 고른 패는 체크 표시만 붙인다(장수 줄과 겹치지 않게)
     t.onclick = (e) => {
       e.stopPropagation(); if (!ok) { human.peek = human.peek === base(p) ? null : base(p); human.sel = null; render(); return; } // 버릴 수 없을 때는 같은 패만 찾아본다
       if (human.sel === key && drill && drill.done) return;
       if (human.sel === key) human.reply({ dapai: reply + (human.mode === "lizhi" ? "*" : "") });
       else { human.sel = key; human.selTile = p; human.peek = null; human.revealed = human.pending.id; render(); }
     };
-    return t;
-  };
-  tiles.forEach((p, i) => hand.append(mk(p, false, i)));
-  if (zimo) hand.append(mk(zimo, true));
+  });
   const mm = $("mymelds"); mm.innerHTML = ""; if (sp._fulou.length) mm.append(melds(sp._fulou));
   lookBase = null; drawLook(look);
   drawButtons();
   drawCoach(card); drawSide(card); drawMode();
   stage.dataset.pid = human.pending ? human.pending.id : "";
+  checkShown(list.length);
+}
+// 추천 표시는 패·버튼 안에 넣는 장식일 뿐이다. 패·버튼 자체에는 추천 이름을 붙이지 않으므로, 장식이 차단되거나 실패해도 패·버튼은 그대로 남는다.
+function recommend(host, on, checked = false) {
+  let m = host.querySelector(":scope > .mj-recommended");
+  if (!on) { if (m) m.remove(); return; }
+  if (!m) { m = el("mj-recommended"); host.append(m); }
+  m.classList.toggle("mj-checked", checked);
+}
+// 고를 수 있는 패·행동이 화면에 실제로 보이는지 확인한다. 어긋나면 상태 줄과 디버그에 남긴다.
+const isShown = (e) => { const c = getComputedStyle(e); return e.offsetWidth > 0 && e.offsetHeight > 0 && c.visibility === "visible" && +c.opacity > 0; };
+let hiddenUI = "";
+function checkShown(tilesN) {
+  const seen = (id) => [...$(id).children].filter(isShown).length, want = [["손패", tilesN, "hand"], ["버튼", btnSpec.length, "buttons"], ["선택지", pick ? pick.list.length : 0, "chooser"]];
+  const bad = want.map(([n, w, id]) => [n, w, seen(id)]).filter(([, w, v]) => w !== v).map(([n, w, v]) => `${n} ${w}개 중 ${v}개`).join(", ");
+  if (bad === hiddenUI) return; hiddenUI = bad; if (bad) logError({ seat: 0, advisor: true, error: "화면 표시 " + bad }); render();
 }
 
 // 고른 패가 몇 장 보이는지. 울려서 가져간 버림패는 후로 쪽에서 한 번만 센다.
@@ -269,33 +280,45 @@ function drawLook(b) {
   const { seen, hand } = coach.visible(human), mine = hand.filter((p) => base(p) === b).length, all = seen[b] || 0;
   box.textContent = `${tileName(b)}  내 손 ${mine}장 · 공개 ${all - mine}장 · 미확인 ${Math.max(0, 4 - all)}장`;
 }
-function btn(label, cls, fn, advKey) {
-  const b = document.createElement("button"); b.textContent = label; b.className = cls;
-  if (showAdv() && human.advice && human.advice.kind === advKey) b.classList.add("adv");
-  b.onclick = (e) => { e.stopPropagation(); fn(); }; return b;
+let handSig = "", btnSig = "", btnSpec = [], pick = null; // pick: 펼쳐 둔 치·퐁·깡 선택지
+function openPick(list, make) {
+  pick = { list, make };
+  $("chooser").replaceChildren(...list.map((m) => { const o = el("opt", [meld(m)]); o.onclick = (e) => { e.stopPropagation(); human.reply(make(m)); }; return o; })); render();
 }
-function chooser(list, make) {
-  const c = $("chooser"); c.innerHTML = "";
-  for (const m of list) { const o = el("opt", [meld(m)]); if (showAdv() && human.advice && human.advice.m === m) o.classList.add("adv"); o.onclick = (e) => { e.stopPropagation(); human.reply(make(m)); }; c.append(o); }
-}
-function drawButtons() {
-  const P = human.pending, bx = $("buttons"); bx.innerHTML = "";
-  if (drill && drill.done) { $("chooser").innerHTML = ""; bx.append(btn("그만", "skip", exitDrill), btn("다시", "skip", () => loadScene()), btn("다음", "", () => { drill.i++; loadScene(); })); return; }
-  if (!P) return;
+// 지금 할 수 있는 행동: [이름, 모양, 누르면 할 일, 추천 종류]
+function buttonSpec() {
+  const P = human.pending, out = [], add = (...a) => out.push(a), one = (list, make) => () => (list.length === 1 ? human.reply(make(list[0])) : openPick(list, make));
+  if (drill && drill.done) { add("그만", "skip", exitDrill); add("다시", "skip", () => loadScene()); add("다음", "", () => { drill.i++; loadScene(); }); return out; }
+  if (!P) return out;
   if (P.kind === "zimo") {
-    if (P.hule) bx.append(btn("쯔모", "hule", () => human.reply({ hule: "-" }), "hule"));
-    if (P.gang.length) bx.append(btn("깡", "", () => P.gang.length === 1 ? human.reply({ gang: P.gang[0] }) : chooser(P.gang, (m) => ({ gang: m })), "gang"));
-    if (P.lizhi && P.lizhi.length) bx.append(btn(human.mode === "lizhi" ? "리치 취소" : "리치", "lizhi", () => { human.mode = human.mode === "lizhi" ? "normal" : "lizhi"; human.sel = null; render(); }, "lizhi"));
-    if (P.pingju) bx.append(btn("유국", "skip", () => human.reply({ daopai: "-" }), "pingju"));
-    if (P.lizhiAuto) bx.append(btn("스킵", "skip", () => human.reply({ dapai: P.lizhiAuto }), "none"));
+    if (P.hule) add("쯔모", "hule", () => human.reply({ hule: "-" }), "hule");
+    if (P.gang.length) add("깡", "", one(P.gang, (m) => ({ gang: m })), "gang");
+    if (P.lizhi && P.lizhi.length) add(human.mode === "lizhi" ? "리치 취소" : "리치", "lizhi", () => { human.mode = human.mode === "lizhi" ? "normal" : "lizhi"; human.sel = null; render(); }, "lizhi");
+    if (P.pingju) add("유국", "skip", () => human.reply({ daopai: "-" }), "pingju");
+    if (P.lizhiAuto) add("스킵", "skip", () => human.reply({ dapai: P.lizhiAuto }), "none");
   } else if (P.kind === "call") {
-    if (P.hule) bx.append(btn("론", "hule", () => human.reply({ hule: "-" }), "hule"));
-    if (P.gang.length) bx.append(btn("깡", "", () => human.reply({ fulou: P.gang[0] }), "daiminkan"));
-    if (P.peng.length) bx.append(btn("퐁", "", () => P.peng.length === 1 ? human.reply({ fulou: P.peng[0] }) : chooser(P.peng, (m) => ({ fulou: m })), "pon"));
-    if (P.chi.length) bx.append(btn("치", "", () => P.chi.length === 1 ? human.reply({ fulou: P.chi[0] }) : chooser(P.chi, (m) => ({ fulou: m })), "chi"));
-    bx.append(btn("스킵", "skip", () => human.reply(P.pass), "none"));
+    if (P.hule) add("론", "hule", () => human.reply({ hule: "-" }), "hule");
+    if (P.gang.length) add("깡", "", () => human.reply({ fulou: P.gang[0] }), "daiminkan");
+    if (P.peng.length) add("퐁", "", one(P.peng, (m) => ({ fulou: m })), "pon");
+    if (P.chi.length) add("치", "", one(P.chi, (m) => ({ fulou: m })), "chi");
+    add("스킵", "skip", () => human.reply(P.pass), "none");
   }
+  return out;
 }
+// 같은 차례에는 버튼을 다시 만들지 않는다. 추천이 도착하면 표시만 바꾼다.
+function drawButtons() {
+  const P = human.pending, bx = $("buttons"), done = !!(drill && drill.done); btnSpec = buttonSpec();
+  if (done && pick) { pick = null; $("chooser").replaceChildren(); }
+  const sig = (P ? P.id : 0) + (done ? "d" : "") + btnSpec.map((b) => b[1] + (b[3] || b[0])).join();
+  if (sig !== btnSig || bx.children.length !== btnSpec.length) { bx.replaceChildren(...btnSpec.map(() => { const b = document.createElement("button"); b.append(document.createElement("span")); return b; })); btnSig = sig; }
+  const a = showAdv() && human.advice;
+  btnSpec.forEach(([label, cls, fn, key], i) => {
+    const b = bx.children[i]; setText(b.firstChild, label); b.className = cls; b.onclick = (e) => { e.stopPropagation(); fn(); };
+    recommend(b, a && key && a.kind === key);
+  });
+  if (pick) pick.list.forEach((m, i) => { const o = $("chooser").children[i]; if (o) recommend(o, a && a.m === m); });
+}
+function setText(node, t) { if (node.textContent !== t) node.textContent = t; }
 // ---------- 코칭 ----------
 let coach = new Coach(Majiang), flashed = 0, flashAt = 0;
 const ADV_NAME = { hule: "화료", lizhi: "리치", gang: "깡", daiminkan: "깡", pon: "퐁", chi: "치", none: "스킵", pingju: "유국" };
@@ -361,10 +384,11 @@ function drawSide(c) {
 const MODE_KEYS = Object.keys(MODES), MODE_TAG = { learn: "추천 켬", train: "고른 뒤 보기", real: "추천 끔" };
 function setMode(m) { settings.mode = m; settings.advice = m !== "real"; saveSettings(); render(); }
 function drawMode() {
-  const b = $("modeBtn"), sv = $("saveBtn"); $("menuBtn").textContent = drill ? "✕" : "☰"; sv.hidden = !drill && !advisor && !human.pending;
-  const on = drill ? drill.scene.src === "saved" : !!human.pending && human.keep === human.pending.id; sv.textContent = on ? "★" : "☆"; sv.classList.toggle("on", on);
-  if (drill) { b.hidden = false; b.className = "drill"; b.innerHTML = `<b>판단 훈련</b><small>${drill.i + 1}/${drill.list.length}</small>`; return; }
-  b.hidden = !advisor; b.className = settings.mode; b.innerHTML = `<b>${MODES[settings.mode][0]}</b><small>${MODE_TAG[settings.mode]}</small>`; }
+  const b = $("modeBtn"), sv = $("saveBtn"); setText($("menuBtn"), drill ? "✕" : "☰"); sv.hidden = !drill && !advisor && !human.pending;
+  const on = drill ? drill.scene.src === "saved" : !!human.pending && human.keep === human.pending.id; setText(sv, on ? "★" : "☆"); sv.classList.toggle("on", on);
+  if (drill) { b.hidden = false; b.className = "drill"; modeText(b, "판단 훈련", `${drill.i + 1}/${drill.list.length}`); return; }
+  b.hidden = !advisor; b.className = settings.mode; modeText(b, MODES[settings.mode][0], MODE_TAG[settings.mode]); }
+function modeText(b, t, sub) { if (!b.firstChild) b.append(document.createElement("b"), document.createElement("small")); setText(b.firstChild, t); setText(b.lastChild, sub); }
 $("modeBtn").onclick = (e) => { e.stopPropagation(); if (drill) return; setMode(MODE_KEYS[(MODE_KEYS.indexOf(settings.mode) + 1) % 3]); };
 stage.addEventListener("click", () => { if (human && (human.sel || human.peek)) { human.sel = human.peek = null; render(); } });
 
@@ -426,7 +450,7 @@ $("menuBtn").onclick = (e) => {
     ${PACE_HTML()}
     <div class="opts"><label><input type="checkbox" id="optCut" ${settings.cut ? "checked" : ""}> 뽑아서 바로 버린 패 어둡게</label><label><input type="checkbox" id="optProb" ${settings.prob ? "checked" : ""}> AI 선택 확률 보기</label></div>
     ${LEN_HTML()}
-    <div class="muted">지금: ${gameRule && gameRule["場数"] === 2 ? "반장전" : "동풍전"} · 상대 ${oppLabel} · 적도라 3장<br>${CREDIT}</div>`,
+    <div class="muted">지금: ${gameRule && gameRule["場数"] === 2 ? "반장전" : "동풍전"} · 상대 ${oppLabel} · 적도라 3장 · 버전 ${APP_V}<br>${CREDIT}</div>`,
     [["새 대국", newGame], ["판단 훈련", drillMenu], ["디버그", showDebug], ["닫기", () => {}]]);
   d.querySelectorAll("[name=mode]").forEach((r) => { r.onchange = () => setMode(r.value); });
   bindLen(d); for (const [id, k] of [["optProb", "prob"], ["optCut", "cut"]]) d.querySelector("#" + id).onchange = (ev) => { settings[k] = ev.target.checked; saveSettings(); render(); };
@@ -463,7 +487,7 @@ $("saveBtn").onclick = (e) => {
 let starter = null; // 처음부터 들어 있는 연습 장면 (AI끼리 둔 대국과 실제 사례)
 async function drillMenu() {
   let mine = []; try { mine = await store.all(); } catch (e) { logError({ seat: 0, error: "장면 읽기 " + e }); }
-  if (!starter) starter = await fetch("scenes/starter.json?v=9").then((r) => (r.ok ? r.json() : [])).catch(() => []);
+  if (!starter) starter = await fetch("scenes/starter.json?v=10").then((r) => (r.ok ? r.json() : [])).catch(() => []);
   // 기본 장면은 풀어 본 기록만 이어받고 내용은 늘 앱에 들어 있는 것을 쓴다
   for (const m of mine) if (m.src === "starter") { const s = starter.find((v) => v.id === m.id); if (s) s.tries = m.tries; }
   mine = mine.filter((s) => s.src !== "starter");
@@ -593,11 +617,12 @@ function statusText() {
   if (opponentKind !== "miai") return { text: s.state === "failed" ? "Miai 사용 불가 · 상대 kobalab AI · 추천 없음" : "상대 kobalab AI · 추천 없음 (새 대국부터 Miai)", warn: s.state === "failed" };
   const fb = opponents.reduce((a, o) => a + (o.stats ? o.stats.fallback : 0), 0);
   const parts = [];
+  if (hiddenUI) parts.push("화면에 안 보이는 항목: " + hiddenUI);
   if (fb) parts.push(`상대 판단 ${fb}회 kobalab 대체`);
   if (adviceBroken) parts.push("추천 오류로 표시 중단");
   if (settings.miai !== 3 || oppLabel !== "Miai 3명") parts.push("상대 " + oppLabel);
   if (settings.mode !== "learn") parts.push(MODES[settings.mode][0] + " 모드");
-  return parts.length ? { text: "Miai · " + parts.join(" · "), warn: fb > 0 || adviceBroken } : { text: "Miai" };
+  return parts.length ? { text: "Miai · " + parts.join(" · "), warn: fb > 0 || adviceBroken || !!hiddenUI } : { text: "Miai" };
 }
 async function showDebug() {
   const st = engine ? await engine.stats() : null;

@@ -1,7 +1,7 @@
 // 코칭(최대 세 줄: 판단 / 추천의 이점 / 배울 원리): 규칙으로 확인한 사실(샹텐·유효패·현물·대기)과 Miai의 화료·방총 예측을 짧은 문장으로 바꾼다.
 // 원칙: 확인할 수 없는 의도나 우열은 말하지 않는다. 근거가 서로 어긋나면 공수 상태를 숨기고 사실만 보여 준다.
-import { yaku } from "./ko.js";
-import { Compare } from "./compare.js?v=9";
+import { yaku } from "./ko.js?v=10";
+import { Compare } from "./compare.js?v=10";
 
 // 실험적 기준값. 화료 예측은 "Miai처럼 계속 둘 때"의 값이며 공수의 손익 비교가 아니다.
 export const COACH = {
