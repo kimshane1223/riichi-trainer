@@ -1,5 +1,5 @@
 // Deno: 실제 kobalab 대국을 Miai 4명(또는 Miai 3 + 추천 따라 두는 1명)으로 진행하며 연결부를 검증한다.
-// 사용: deno run --allow-read --deny-net tools/selfplay.mjs <판수> <모델경로>
+// 사용: deno run --allow-read --deny-net tools/selfplay.mjs <판수> <모델경로> [1 동풍전 | 2 반장전]
 globalThis.window = globalThis;
 const P = new URL("..", import.meta.url).pathname;
 (0, eval)(await Deno.readTextFile(P + "public/vendor/majiang.js"));
@@ -11,7 +11,7 @@ const { Converter } = await import(P + "public/js/mjai.js");
 const N = Number(Deno.args[0] || 3);
 const mk = await createMikiriOfficial("file://" + P + "public/miai/mikiri.mjs");
 mk.loadModel(await Deno.readFile(Deno.args[1]));
-const pool = new SessionPool(mk);
+const LEN = +(Deno.args[2] || 1), pool = new SessionPool(mk); pool.setLength(LEN === 1);
 const engine = { feed: (seat, events) => Promise.resolve().then(() => pool.feed(seat, events)) };
 const errors = [];
 const MiaiPlayer = makeMiaiPlayer(Majiang, MajiangAI, engine, (e) => errors.push(e));
@@ -64,15 +64,15 @@ for (let g = 0; g < N; g++) {
     const game = new Majiang.Game(players, (paipu) => {
       for (const kyoku of paipu.log) {
         tally.kyoku++;
-        const q = kyoku[0].qipai; if (q.zhuangfeng > 0) tally.extension++; if (q.changbang > 0) tally.renchan++;
+        const q = kyoku[0].qipai; if (q.zhuangfeng >= LEN) tally.extension++; if (q.changbang > 0) tally.renchan++;
         for (const e of kyoku) {
           if (e.hule) tally.hule++; if (e.pingju) tally.pingju++; if (e.fulou) { tally.fulou++; if (/0/.test(e.fulou.m)) tally.red++; }
           if (e.gang) tally.gang++; if (e.dapai && e.dapai.p.includes("*")) tally.lizhi++;
         }
       }
-      console.log(`판 ${g + 1}: 국 ${paipu.log.length} 점수 ${paipu.defen.join("/")} 순위 ${paipu.rank.join("")}`);
+      console.log(`판 ${g + 1}: ${paipu.log.map((k) => "동남서북"[k[0].qipai.zhuangfeng] + (k[0].qipai.jushu + 1)).join(" ")} 국 ${paipu.log.length} 점수 ${paipu.defen.join("/")} 순위 ${paipu.rank.join("")}`);
       done();
-    }, Majiang.rule({ "場数": 1 }));
+    }, Majiang.rule({ "場数": LEN }));
     game.speed = 0; game.kaiju();
   });
 }

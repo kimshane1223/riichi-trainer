@@ -8,11 +8,17 @@ export function readOutcome(r) {
 }
 // 좌석별 Miai 세션 4개 (모델 1개 공유, 대국 간 재사용) + 오류 시 재동기화
 export class SessionPool {
-  constructor(mk) {
-    this.mk = mk;
-    this.sessions = [0, 1, 2, 3].map((seat) => mk.createSession(seat, 1, 8));
+  constructor(mk, eastOnly = true) {
+    this.mk = mk; this.eastOnly = eastOnly;
+    this.sessions = [0, 1, 2, 3].map((seat) => mk.createSession(seat, eastOnly ? 1 : 0, 8));
     this.broken = [false, false, false, false];
     this.errors = [];
+  }
+  // 동풍전·반장전을 바꾼다. 바뀌었으면 true
+  setLength(eastOnly) {
+    if (eastOnly === this.eastOnly) return false;
+    this.eastOnly = eastOnly; this.sessions.forEach((s) => this.mk.destroySession(s));
+    this.sessions = [0, 1, 2, 3].map((seat) => this.mk.createSession(seat, eastOnly ? 1 : 0, 8)); this.broken = [false, false, false, false]; return true;
   }
   // events를 순서대로 넣고 마지막 결과를 돌려준다. 고장 난 세션은 다음 start_kyoku/start_game까지 건너뛴다.
   // outcome: 마지막 이벤트에서만 화료·방총 예측을 함께 계산한다(사용자 차례 해설용).

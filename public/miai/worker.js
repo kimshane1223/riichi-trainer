@@ -1,6 +1,6 @@
 // Miai Worker: 모델 1개 + 좌석별 세션 4개. 사용자 추천 좌석을 먼저 처리하고, 좌석별 이벤트 순서는 지킨다.
 import { createMikiriOfficial } from "./mikiri-official.js";
-import { SessionPool } from "./pool.js";
+import { SessionPool } from "./pool.js?v=8";
 
 const MODEL_URL = new URL("model-4p-2612.safetensors.gz", import.meta.url).href;
 const MODEL_KEY = "miai-model-4p-2612-v1";
@@ -109,6 +109,9 @@ self.onmessage = async (e) => {
     queues[m.seat].push({ id: m.id, events: m.events, outcome: !!m.outcome, t: performance.now() });
     if (m.priority) prioritySeat = m.seat;
     schedule();
+  } else if (m.type === "config") {
+    // 대국 길이가 바뀌면 세션을 새로 만든다. 끝난 대국의 남은 요청은 버린다.
+    if (pool && pool.setLength(m.eastOnly)) for (const q of queues) for (const j of q.splice(0)) post({ type: "result", id: j.id, error: "새 대국으로 취소" });
   } else if (m.type === "stats") {
     post({ type: "stats", memMB: mk ? +mk.memoryMB().toFixed(1) : 0, errors: pool ? pool.errors.slice(-20) : [], queued: queues.map((q) => q.length) });
   }

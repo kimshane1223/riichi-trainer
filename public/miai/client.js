@@ -1,6 +1,6 @@
 // 메인 스레드 쪽 Miai 엔진 연결
 export function createEngine(onStatus) {
-  const w = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
+  const w = new Worker(new URL("./worker.js?v=8", import.meta.url), { type: "module" });
   const waiting = new Map();
   const log = []; // 최근 처리 기록 (디버그 화면용)
   let seq = 0;
@@ -29,6 +29,7 @@ export function createEngine(onStatus) {
       const id = ++seq;
       return new Promise((res, rej) => { waiting.set(id, { res, rej, seat, priority: !!opts.priority }); w.postMessage({ type: "feed", id, seat, events, priority: !!opts.priority, outcome: !!opts.outcome }); });
     },
+    config(c) { w.postMessage({ type: "config", ...c }); },
     stats() { return new Promise((res) => { waiting.set("stats", { res }); w.postMessage({ type: "stats" }); }); },
   };
 }

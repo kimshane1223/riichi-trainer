@@ -17,7 +17,7 @@ function mk(o) {
   for (const [p, v] of Object.entries(o.risk || {})) danger[ix(p)] = Array.isArray(v) ? v : [v, 0, 0];
   if (o.declAt) for (const [l, i] of Object.entries(o.declAt)) c.decl[l] = i;
   if (o.state) c.state = o.state;
-  const a = c.onAdvice(player, sp.get_dapai(), { kind: o.lizhi ? "lizhi" : "dapai", p: o.rec }, { win: o.win, danger }, rule);
+  const a = c.onAdvice(player, sp.get_dapai(), { kind: o.lizhi ? "lizhi" : "dapai", p: o.rec }, { win: o.win, danger, top_k: o.top }, rule, o.can || []);
   return { c, a, card: (sel, lz) => c.card(a, sel, lz) };
 }
 // 1. 경계와 완충
@@ -54,12 +54,12 @@ eq("안전패 없음", L(mk({ hand: D, riichi: [1], risk: Object.fromEntries("m1
 const T = "m456p456s2333478z4";
 t = mk({ hand: T, riichi: [1], risk: { z4: .06, s7: .1 }, rec: "z4", win: .4 });
 eq("밀기", [t.card().info, t.card().head, t.card().risk, t.card().l2], ["공격 지속", "텐파이", "위험", "위험하지만 텐파이를 지켜요"]);
-t = mk({ hand: T, rec: "z4", win: .4 }); eq("텐파이 대기", L(t.card()), ["6·9삭 8장 대기", "핑후 · 역이 있어 론할 수 있어요"]);
+t = mk({ hand: T, rec: "z4", win: .4 }); eq("텐파이 대기", L(t.card()), ["양면 6·9삭 8장 대기", "핑후로 론할 수 있어요"]);
 eq("양면 깨짐", [t.card("s7").tone, ...L(t.card("s7")), t.card("s7").link], ["warn", "7·8삭 양면이 깨져요", "텐파이가 깨져요", ["s8"]]);
 eq("묶음 깨짐", [...L(t.card("m5")), t.card("m5").link], ["4·5·6만 묶음이 깨져요", "텐파이가 깨져요", ["m4", "m6"]]);
-t = mk({ hand: T, rec: "z4", win: .4, river: { 0: ["s9"] } }); eq("후리텐", L(t.card()), ["6·9삭 7장 대기", "후리텐 · 버렸던 패라 론은 못 해요"]);
-t = mk({ hand: "m456p456s78z44z1,s234-", rec: "z1", win: .3 }); eq("후로 역 없음", L(t.card()), ["6·9삭 8장 대기", "론할 역이 없어요"]);
-t = mk({ hand: T, rec: "z4", win: .4, lizhi: true }); eq("리치 추천", [t.card().title, t.card().l3, t.card("z4").l2, t.card("z4", true).title], ["북 리치 추천", "리치하면 역이 하나 생겨요", "추천은 리치예요", "✓ 북 리치 추천"]);
+t = mk({ hand: T, rec: "z4", win: .4, river: { 0: ["s9"] } }); eq("후리텐", L(t.card()), ["양면 6·9삭 7장 대기", "후리텐 · 버렸던 패라 론은 못 해요"]);
+t = mk({ hand: "m456p456s78z44z1,s234-", rec: "z1", win: .3 }); eq("후로 역 없음", L(t.card()), ["양면 6·9삭 8장 대기", "론할 역이 없어요"]);
+t = mk({ hand: T, rec: "z4", win: .4, lizhi: true }); eq("리치 추천", [t.card().title, t.card().l3, t.card("z4").l2, t.card("z4", true).title], ["북 리치 추천", "핑후에 리치를 더해요", "추천은 리치예요", "✓ 북 리치 추천"]);
 // 모양·타점
 t = mk({ hand: "m456p456s34778z44m9", rec: "m9", win: .3 }); let ks = t.c.lessons(t.a, t.a.rec, true, Object.values(t.a.cand).filter((c) => c.x === t.a.minX));
 eq("양면 유지 그림", ks.find((k) => k.key === "ryanmen")?.pics, [["s3", "s4"], ["s2", "s5"]]); eq("한 대국에서 원리가 반복되면 다른 이점", (() => { const f = t.a.lesson.key; t.c.told[f] = 5; return t.c.reason(t.a, t.a.rec).key !== f; })(), true);
