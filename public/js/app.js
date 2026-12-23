@@ -20,6 +20,9 @@ addEventListener("resize", fit); addEventListener("orientationchange", () => set
 // ---------- 패 그리기 ----------
 const SUIT = { m: "Man", p: "Pin", s: "Sou" }, HON = ["", "Ton", "Nan", "Shaa", "Pei", "Haku", "Hatsu", "Chun"];
 const file = (p) => p[0] === "z" ? HON[+p[1]] : SUIT[p[0]] + (p[1] === "0" ? "5-Dora" : p[1]);
+// 패 그림을 미리 받아 둔다. 처음 나온 패가 잠깐 빈 패로 보이지 않게 한다.
+const preload = ["m", "p", "s", "z"].flatMap((s) => (s === "z" ? "1234567" : "0123456789").split("").map((n) => { const i = new Image(); i.src = `tiles/${file(s + n)}.svg`; return i; }));
+window.__tilesReady = () => preload.filter((i) => i.complete && i.naturalWidth > 0).length;
 function tile(p, cls = "") {
   const d = document.createElement("div");
   d.className = "t " + cls;
