@@ -1,6 +1,6 @@
 /* 논리 무대 1000×470, 화면에 맞춰 확대·축소 */
 /* C안 Coach 색 */
-:root { --felt: linear-gradient(180deg, #1d3557 0%, #14263f 100%); --panel: #0d1b2f; --ink: #f4f8ff; --muted: #adc0da; --edge: #3d5f8c; --accent: #5cc8ff; --mint: #54ffc4; --pick: #68b9ff; --warn: #ffcd72; --bad: #ff9a90; }
+:root { --felt: linear-gradient(180deg, #1d3557 0%, #14263f 100%); --panel: #0d1b2f; --ink: #f4f8ff; --muted: #adc0da; --edge: #3d5f8c; --accent: #5cc8ff; --mint: #54ffc4; --pick: #68b9ff; --warn: #ffcd72; --bad: #ff9a90; --suji: #d3b8ff; }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; height: 100%; background: #0a1424; overflow: hidden; font-family: -apple-system, "Apple SD Gothic Neo", sans-serif; -webkit-user-select: none; user-select: none; touch-action: manipulation; }
 #frame { position: fixed; inset: 0; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); display: flex; align-items: center; justify-content: center; }
@@ -19,11 +19,13 @@ html, body { margin: 0; height: 100%; background: #0a1424; overflow: hidden; fon
 .t.gone { opacity: .32; }
 .t.last { outline: 2px solid rgba(255,255,255,.85); outline-offset: 0; }
 .t.proof { outline: 3px solid var(--mint); outline-offset: 0; box-shadow: 0 0 12px var(--mint); z-index: 2; opacity: 1; }
+/* 스지 근거: 현물(민트 실선)과 구분되는 연보라 점선 */
+.t.suji { outline: 3px dashed var(--suji); outline-offset: 0; box-shadow: 0 0 10px var(--suji); z-index: 2; opacity: 1; }
 .row { display: flex; align-items: flex-end; }
 
 /* 정보 */
-#info { position: absolute; left: 10px; top: 8px; font-size: 13px; line-height: 1.35; background: rgba(13,27,47,.72); border-radius: 8px; padding: 6px 8px; }
-#info .dora { display: flex; gap: 2px; margin-top: 4px; --w: 20px; }
+#info { position: absolute; left: 10px; top: 6px; font-size: 14px; line-height: 1.25; background: rgba(13,27,47,.72); border-radius: 8px; padding: 4px 8px; }
+#info .dora { display: flex; gap: 2px; margin-top: 3px; --w: 20px; }
 #board { position: absolute; left: 428px; top: 136px; width: 144px; height: 144px; background: #0f2038; border: 1px solid var(--edge); border-radius: 10px; box-shadow: 0 2px 8px rgba(0,0,0,.35); font-variant-numeric: tabular-nums; }
 #board .c { position: absolute; left: 0; right: 0; top: 47px; text-align: center; font-size: 21px; line-height: 25px; font-weight: 800; }
 #board .c small { display: block; font-size: 13px; line-height: 18px; font-weight: 500; color: var(--muted); }
@@ -48,7 +50,7 @@ html, body { margin: 0; height: 100%; background: #0a1424; overflow: hidden; fon
 .ohand .gap { margin-left: 5px; }
 .melds { display: flex; gap: 4px; align-items: flex-end; }
 .meld { display: flex; align-items: flex-end; gap: 0; }
-.cnt { font-size: 11px; color: var(--muted); margin-left: 4px; }
+.cnt { font-size: 13px; color: var(--muted); margin-left: 4px; }
 
 /* 내 손패 */
 #hand { position: absolute; left: 14px; bottom: 6px; display: flex; align-items: flex-end; gap: 2px; --w: 59px; }
@@ -56,7 +58,7 @@ html, body { margin: 0; height: 100%; background: #0a1424; overflow: hidden; fon
 #hand .t.zimo { margin-left: 12px; }
 #hand .t.sel { transform: translateY(-10px); box-shadow: 0 0 0 3px var(--pick), 0 4px 0 #baac8e; }
 #hand .t.link { box-shadow: 0 0 0 3px var(--warn), 0 4px 0 #baac8e; }
-#hand.low .t.sel { transform: translateY(-1px); }
+#hand.low .t.sel { transform: translateY(-1px); } .tall #hand.low .t.sel { transform: translateY(-10px); }
 #hand .t.off { filter: brightness(.6); }
 #hand .t.adv { box-shadow: 0 0 0 3px var(--mint), 0 4px 0 #baac8e; }
 #hand .t.adv.sel { box-shadow: 0 0 0 3px var(--pick), 0 0 0 6px var(--mint), 0 4px 0 #baac8e; }
@@ -94,24 +96,25 @@ html, body { margin: 0; height: 100%; background: #0a1424; overflow: hidden; fon
 
 .t.haku::after { content: ""; position: absolute; left: 22%; right: 22%; top: 20%; bottom: 20%; border: calc(var(--w) * .05) solid #5b8fd6; border-radius: calc(var(--w) * .06); }
 .t.side.haku::after { left: 20%; right: 20%; top: 22%; bottom: 22%; }
-#info .stat { margin-top: 4px; font-size: 11px; color: var(--muted); }
+#info .stat { margin-top: 2px; font-size: 12.5px; color: var(--muted); }
 #info .stat.warn { color: var(--warn); }
 .dlg a { color: var(--accent); }
 .dlg table td { padding: 1px 8px 1px 0; font-size: 13px; }
 
 /* 코칭 카드(최대 세 줄): 손패 왼쪽 위 빈 공간. 조작을 가로채지 않는다. */
-#coach { position: absolute; left: 32px; bottom: 122px; width: 292px; min-height: 60px; padding: 7px 10px 7px 12px; border: 1px solid var(--accent); border-radius: 11px; background: rgba(23,52,90,.9); box-shadow: 0 0 0 1px rgba(92,200,255,.3), 0 4px 14px rgba(0,0,0,.35); pointer-events: none; opacity: 0; transition: opacity .12s; white-space: nowrap; overflow: hidden; }
+#coach { position: absolute; left: 32px; bottom: 122px; width: 294px; min-height: 60px; padding: 7px 5px 7px 10px; border: 1px solid var(--accent); border-radius: 11px; background: rgba(23,52,90,.9); box-shadow: 0 0 0 1px rgba(92,200,255,.3), 0 4px 14px rgba(0,0,0,.35); pointer-events: none; opacity: 0; transition: opacity .12s; white-space: nowrap; overflow: hidden; }
 #coach.on { opacity: 1; }
 #coach .l1 { display: flex; gap: 8px; align-items: center; height: 25px; font-size: 15px; color: var(--muted); }
 #coach .ti { font-size: 19px; font-weight: 800; color: var(--ink); }
 #coach .st { color: var(--ink); font-weight: 600; }
 #coach .rk { font-size: 14px; padding: 0 6px; line-height: 19px; border-radius: 6px; background: rgba(255,255,255,.16); color: var(--ink); }
 #coach .rk.hi { background: var(--bad); color: #330500; font-weight: 700; }
+#coach .rk.sj { border: 1.5px dashed var(--suji); line-height: 17px; background: none; color: var(--suji); font-weight: 700; }
 #coach .rk.ok { background: var(--mint); color: #04382a; font-weight: 700; }
 #coach .l2 { display: flex; align-items: center; font-size: 18px; line-height: 27px; height: 27px; }
-#coach .l3 { font-size: 16.5px; line-height: 23px; color: #c3d2e8; }
+#coach .l3 { font-size: 17.5px; line-height: 25px; color: #dbe6f6; }
 #coach .l3:empty { display: none; }
-#coach .pics { display: flex; align-items: center; gap: 2px; margin-left: 10px; --w: 18px; }
+#coach .pics { display: flex; align-items: center; gap: 2px; margin-left: 9px; --w: 19px; }
 #coach .pics .ar { width: 0; height: 0; margin: 0 4px; border-top: 5px solid transparent; border-bottom: 5px solid transparent; border-right: 8px solid var(--muted); }
 #coach.rec .ti { color: #68f6c1; } #coach.warn .ti { color: var(--warn); } #coach.bad .ti { color: var(--bad); }
 #coach.warn { border-color: var(--warn); box-shadow: 0 4px 14px rgba(0,0,0,.35); } #coach.bad { border-color: var(--bad); box-shadow: 0 4px 14px rgba(0,0,0,.35); } #coach.even { border-color: #dfe8f5; box-shadow: 0 4px 14px rgba(0,0,0,.35); }

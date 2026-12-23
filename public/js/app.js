@@ -1,4 +1,4 @@
-// 리치마작 연습 — 4단계: kobalab 엔진 + 2D 마작탁 + 사람 1명 / Miai AI 3명 + Miai 추천 + 교육형 코칭
+// 리치마작 연습 — 5단계: kobalab 엔진 + 2D 마작탁 + 사람 1명 / Miai AI 3명 + Miai 추천 + 교육형 코칭
 import { WIND, SAY, yaku, pingju, limitName } from "./ko.js";
 import { createEngine } from "../miai/client.js";
 import { makeMiaiPlayer, Advisor, withCtxCapture } from "./players.js";
@@ -13,9 +13,14 @@ function fit() {
   const f = $("frame"), cs = getComputedStyle(f);
   const w = f.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
   const h = f.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
-  stage.style.transform = `scale(${Math.min(w / 1000, h / 470)})`;
+  if (!(w > 0 && h > 0)) return;
+  // 화면이 세로로 남으면 그만큼 무대를 늘린다. 손패와 카드는 아래에 붙어 있어 버림패와의 간격이 넓어진다.
+  const H = Math.round(Math.min(520, Math.max(470, (1000 * h) / w)));
+  stage.style.height = H + "px"; stage.classList.toggle("tall", H >= 484);
+  stage.style.transform = `scale(${Math.min(w / 1000, h / H)})`;
 }
 addEventListener("resize", fit); addEventListener("orientationchange", () => setTimeout(fit, 200)); fit();
+if (window.ResizeObserver) new ResizeObserver(fit).observe($("frame"));
 
 // ---------- 패 그리기 ----------
 const SUIT = { m: "Man", p: "Pin", s: "Sou" }, HON = ["", "Ton", "Nan", "Shaa", "Pei", "Haku", "Hatsu", "Chun"];
@@ -71,14 +76,14 @@ function handTiles(sp) {
 }
 
 // 버림패: 6장씩, 셋째 줄부터는 계속 이어짐. 리치 선언패는 가로.
-function pond(he, highlightLast, marks = []) {
+function pond(he, highlightLast, marks = [], mark = "proof") {
   const rows = [el("row"), el("row"), el("row")];
   let rotateNext = false;
   he._pai.forEach((p, i) => {
     const gone = /[+=-]$/.test(p), riichi = p.includes("*");
     let side = false;
     if (riichi || rotateNext) { if (gone) rotateNext = true; else { side = true; rotateNext = false; } if (riichi && gone) rotateNext = true; }
-    const t = tile(p.slice(0, 2), (side ? "side " : "") + (gone ? "gone " : "") + (highlightLast && i === he._pai.length - 1 ? "last " : "") + (marks.includes(i) ? "proof" : ""));
+    const t = tile(p.slice(0, 2), (side ? "side " : "") + (gone ? "gone " : "") + (highlightLast && i === he._pai.length - 1 ? "last " : "") + (marks.includes(i) ? mark : ""));
     rows[Math.min(2, Math.floor(i / 6))].append(t);
   });
   return el("pond", rows);
@@ -183,7 +188,7 @@ function draw() {
   const seats = $("seats"); seats.innerHTML = "";
   for (let l = 0; l < 4; l++) {
     const r = rel(l);
-    seats.append(place(pond(md.he[l], lastDapai && lastDapai.l === l, marks.filter((m) => m.l === l).map((m) => m.i)), POND_POS[r]));
+    seats.append(place(pond(md.he[l], lastDapai && lastDapai.l === l, marks.filter((m) => m.l === l).map((m) => m.i), card && card.mark), POND_POS[r]));
     if (r === 0) continue;
     const sp = md.shoupai[l];
     const h = el("ohand");
@@ -285,9 +290,9 @@ function drawCoach(c) {
   if (c.flash && c.flash !== flashed) { flashed = c.flash; flashAt = performance.now(); }
   box.className = "on" + (c.tone ? " " + c.tone : "") + (c.flash && performance.now() - flashAt < 900 ? " flash" : "");
   l1.innerHTML = ""; const span = (cls, v) => { if (v) { const s = document.createElement("span"); s.className = cls; s.textContent = v; l1.append(s); } };
-  span("ti", c.title); span("st " + (c.state || ""), c.info); if (!(c.info && (c.river || /리치/.test(c.title)))) span("hd", c.head); span("rk" + (c.risk === "위험" ? " hi" : c.risk === "현물" ? " ok" : ""), c.risk);
+  span("ti", c.title); span("st " + (c.state || ""), c.info); if (!(c.info && (c.river || /리치/.test(c.title)))) span("hd", c.head); span("rk" + (c.risk === "위험" ? " hi" : c.risk === "현물" ? " ok" : c.risk === "스지" || c.risk === "벽" ? " sj" : ""), c.risk);
   l2.textContent = c.l2;
-  if (c.pics) { const [have, want] = c.pics; const s = el("pics"); have.forEach((p) => s.append(tile(p))); s.append(el("ar")); want.forEach((p) => s.append(tile(p))); l2.append(s); }
+  if (c.pics) { const [have, want] = c.pics; const s = el("pics"); have.forEach((p) => s.append(tile(p))); if (want.length) s.append(el("ar")); want.forEach((p) => s.append(tile(p))); l2.append(s); }
   l3.textContent = c.l3 || "";
 }
 stage.addEventListener("click", () => { if (human && human.sel) { human.sel = null; render(); } });

@@ -10,7 +10,15 @@ export const COACH = {
   riskGap: 0.03, // 위험 비교 문장을 쓰는 최소 차이
   bigDora: 3, // 도라가 이만큼이면, 추천이 실제로 안전한 패일 때만 "수비 우선"을 표시
   cheapRisk: 0.10, // 텐파이가 아닌데 이보다 위험하면 "공격 지속"을 단정하지 않음
+  // 노란 경고를 줄 만큼 줄었는지. 유효패: 3장 이상이면서 20% 이상, 또는 장수와 관계없이 1/3 이상. 대기패: 25% 이상
+  ukeMin: 3, ukeRate: 0.2, ukeBig: 1 / 3, waitRate: 0.25,
 };
+// 유효패(대기패) 감소가 경고할 만큼 큰지. 같은 샹텐끼리만 비교한다.
+export function bigDrop(x, from, to) {
+  const loss = from - to, rate = from ? loss / from : 0, eps = 1e-9;
+  if (loss <= 0) return false;
+  return x <= 0 ? rate >= COACH.waitRate - eps : rate >= COACH.ukeBig - eps || (loss >= COACH.ukeMin && rate >= COACH.ukeRate - eps);
+}
 export const STATE = { attack: "공격 지속", careful: "조심하며 진행", defend: "수비 우선" };
 
 const SUIT = { m: "만", p: "통", s: "삭" }, HON = ["", "동", "남", "서", "북", "백", "발", "중"];
@@ -31,8 +39,9 @@ const run = (s, ns) => ns.join("·") + SUIT[s];
 const STEP = ["", "한", "두", "세", "네", "다섯", "여섯"];
 const PRINCIPLE = {
   shanten: "샹텐은 텐파이까지 남은 단계예요", ukeire: "유효패는 샹텐을 줄여 주는 패예요", dora: "도라는 화료하면 판수를 높여줘요",
-  ryanmen: "양면은 두 종류의 패를 기다려요", honor: "자패는 숫자처럼 이어 묶을 수 없어요", edge: "1과 9는 한쪽으로만 이어져요", lone: "가까운 숫자가 있어야 묶기 쉬워요",
+  ryanmen: "양면은 최대 8장, 간짱은 최대 4장이에요", honor: "자패는 숫자처럼 이어 묶을 수 없어요", edge: "1과 9는 한쪽으로만 이어져요", lone: "가까운 숫자가 있어야 묶기 쉬워요",
   genbutsu: "현물 · 그 상대는 이 패로 론할 수 없어요", tanyao: "탕야오는 1·9·자패가 없는 역이에요", honitsu: "혼일색은 한 종류와 자패만 모아요", yakuhai: "세 장을 모으면 역이 돼요", riichi: "리치하면 역이 하나 생겨요",
+  suji: "양면은 아니어도 다른 대기는 가능해요", decl: "선언패의 스지는 간짱 대기를 조심해요", small: "차이가 작아서 우열은 말하지 않아요",
 };
 const physIndex = (p) => (p[1] === "0" ? 34 + "mps".indexOf(p[0]) : p[0] === "z" ? 26 + +p[1] : "mps".indexOf(p[0]) * 9 + +p[1] - 1);
 const doraOf = (p) => { p = base(p); const n = +p[1]; return p[0] + (p[0] === "z" ? (n < 5 ? (n % 4) + 1 : ((n - 4) % 3) + 5) : (n % 9) + 1); };
@@ -47,16 +56,16 @@ export function nextState(prev, win) {
 
 export class Coach {
   constructor(Majiang) { this.M = Majiang; this.told = {}; this.resetHand(); }
-  resetHand() { this.safe = [0, 1, 2, 3].map(() => new Map()); this.count = [0, 0, 0, 0]; this.riichi = [false, false, false, false]; this.state = null; this.shown = null; }
+  resetHand() { this.safe = [0, 1, 2, 3].map(() => new Map()); this.count = [0, 0, 0, 0]; this.riichi = [false, false, false, false]; this.decl = [null, null, null, null]; this.state = null; this.shown = null; }
   // 현물 추적: 그 사람이 버린 패 + 그 사람의 리치 뒤에 통과된 모든 패
   observe(msg) {
     if (msg.qipai) return this.resetHand();
     if (!msg.dapai) return;
     const { l, p } = msg.dapai, t = base(p);
     const at = { l, i: this.count[l]++ }; // 근거가 되는 버림패의 위치(누구의 몇 번째 버림패)
-    this.safe[l].set(t, at);
+    const old = this.safe[l].get(t); if (!old || old.l !== l) this.safe[l].set(t, at); // 처음 버린 위치를 남긴다
     for (let i = 0; i < 4; i++) if (i !== l && this.riichi[i] && !this.safe[i].has(t)) this.safe[i].set(t, at);
-    if (p.includes("*")) this.riichi[l] = true;
+    if (p.includes("*")) { this.riichi[l] = true; this.decl[l] = at.i; }
   }
 
   // 내게 보이는 패(버림패·후로·도라 표시패·내 손)
@@ -84,14 +93,20 @@ export class Coach {
       const c = sp.clone().dapai(p), x = U.xiangting(c), tiles = U.tingpai(c) || [];
       const left = (t) => Math.max(0, 4 - (seen[t] || 0));
       const risks = res && res.danger ? res.danger[physIndex(p)] : null;
-      cand[p] = { p, x, tiles, u: tiles.reduce((a, t) => a + left(t), 0), dora: doraCount(p), risk: risks ? risks.reduce((a, b) => a + b, 0) : null, risks, after: c };
+      cand[p] = { p, x, tiles, u: tiles.reduce((a, t) => a + left(t), 0), live: tiles.filter((t) => left(t)), kinds: tiles.filter((t) => left(t)).length, dora: doraCount(p), risk: null, risks, after: c };
     }
+    // 예측값은 상대별로 따로 나온 확률이다. 규칙상 론할 수 없는 상대(현물)는 0으로 두고, 나머지를 더한다(한 명 이상에게 방총할 확률의 상한).
+    for (const c of Object.values(cand)) if (c.risks) { c.risks = c.risks.map((v, i) => (this.safe[opp[i]].has(base(c.p)) ? 0 : v)); c.risk = c.risks.reduce((a, b) => a + b, 0); }
     const all = Object.values(cand), minX = Math.min(...all.map((c) => c.x));
     const wasTenpai = !!(sp._zimo && sp._zimo.length === 2 && U.xiangting(sp.clone().dapai(sp._zimo)) === 0);
     // 리치가 없어도 두 번 이상 운 상대에게 실제로 위험한 패가 있으면 위협으로 본다.
     const open = opp.filter((l, i) => !md.shoupai[l].lizhi && md.shoupai[l]._fulou.filter((m) => /[+=-]/.test(m)).length >= 2 && all.some((c) => c.risks && c.risks[i] >= COACH.riskHigh));
     const threats = [...riichi, ...open];
-    for (const c of all) { c.safeFor = threats.filter((l) => this.safe[l].has(base(c.p))); c.genbutsu = threats.length > 0 && c.safeFor.length === threats.length; }
+    for (const c of all) { c.safeFor = threats.filter((l) => this.safe[l].has(base(c.p))); c.genbutsu = threats.length > 0 && c.safeFor.length === threats.length;
+      // 위협으로 보지 않은 상대 가운데 이 패를 조심해야 할 사람
+      const by = c.risks ? opp.map((l, i) => [l, c.risks[i]]).filter(([l]) => !threats.includes(l)).sort((x, y) => y[1] - x[1]) : [], sum = by.reduce((s, v) => s + v[1], 0);
+      c.by = threats.length && sum >= COACH.riskSome ? (by[0][1] >= COACH.riskSome ? by.filter((v) => v[1] >= COACH.riskSome) : by.slice(0, 2)).map((v) => v[0]).sort((x, y) => ((x - me + 4) % 4) - ((y - me + 4) % 4)) : null;
+      c.reads = threats.filter((l) => !c.safeFor.includes(l)).map((l) => ({ l, ...this.read(seen, c.p, l) })); }
     const scores = [me, ...opp].map((l) => md.defen[md.player_id[l]]);
     return { cand, minX, wasTenpai, riichi, open, threats, seen, hand, memo: {}, dora: [...hand, ...meldTiles(sp)].reduce((a, p) => a + doraCount(p), 0), menzen: sp.menqian,
       dealer: me === 0, last: md.zhuangfeng > 0 || md.jushu === 3, rank: 1 + scores.slice(1).filter((s) => s > scores[0]).length, me, river: md.he[me], md };
@@ -155,6 +170,35 @@ export class Coach {
     return s;
   }
 
+  // ----- 수비 읽기: 이 패를 기다릴 수 있는 양면 모양을 하나씩 지운다 -----
+  // 스지: 같은 양면의 반대쪽 패가 그 상대의 현물이면 후리텐이라 론할 수 없다. 벽: 양면에 필요한 패가 네 장 다 보이면 만들 수 없다.
+  // 간짱·변짱·샹폰·단기는 지우지 못하므로 "안전"이라고 말하지 않는다.
+  read(seen, p, l) {
+    const s = p[0], n = +base(p)[1]; if (s === "z") return { kind: null, open: [], sides: 0, suji: [], walls: [] };
+    const shapes = []; if (n >= 4) shapes.push({ two: [n - 2, n - 1], end: n - 3 }); if (n <= 6) shapes.push({ two: [n + 1, n + 2], end: n + 3 });
+    for (const h of shapes) { h.at = this.safe[l].get(s + h.end) || null; h.decl = !!h.at && h.at.l === l && h.at.i === this.decl[l]; h.wall = h.two.find((k) => (seen[s + k] || 0) >= 4) || 0; }
+    const open = shapes.filter((h) => !h.at && !h.wall), sj = shapes.filter((h) => h.at), wl = shapes.filter((h) => !h.at && h.wall);
+    const kind = open.length ? (sj.length ? "half" : null) : sj.length === shapes.length ? (sj.some((h) => h.decl) ? "decl" : "suji") : sj.length ? "mix" : "wall";
+    return { s, kind, sides: shapes.length, open: open.map((h) => h.two), suji: sj.map((h) => ({ n: h.end, ...h.at })), walls: wl.map((h) => h.wall) };
+  }
+  // 현물이 아닌 위협 상대에 대한 설명. l2/l3: 단독 설명, con: 현물 추천과 비교할 때의 첫 줄, note: 보조 줄
+  guardLines(a, c) {
+    const rd = c.reads, full = rd.filter((r) => r.kind && r.kind !== "half"), nm = tileName(c.p); if (!rd.length || c.p[0] === "z") return null;
+    const river = (rs) => { const o = rs.flatMap((r) => r.suji.map(({ l, i }) => ({ l, i }))); return o.length ? { river: o, mark: "suji" } : {}; };
+    if (rd.length > 1) {
+      if (full.length === rd.length) return { full: true, l2: `${this.who(a, rd.map((r) => r.l))} 모두 양면은 피해요`, l3: PRINCIPLE.suji, con: "현물은 아니지만 양면은 피해요", note: PRINCIPLE.suji, ...river(rd) };
+      if (full.length) { const rest = this.who(a, rd.filter((r) => !full.includes(r)).map((r) => r.l)); return { full: false, l2: `${this.who(a, full.map((r) => r.l))}에게만 양면을 피해요`, l3: `${rest}에게는 양면도 조심해요`, note: `${rest}에게는 양면도 조심해요`, ...river(full) }; }
+      return { full: false, note: "여러 상대의 양면에 걸릴 수 있어요" };
+    }
+    const r = rd[0], d = this.who(a, [r.l]), two = (v) => run(r.s, v), ends = run(r.s, r.suji.map((v) => v.n).sort()), own = r.suji.every((v) => v.l === r.l), wall = run(r.s, [...new Set(r.walls)].sort());
+    if (r.kind === "decl") return { full: true, decl: true, l2: r.sides > 1 ? `${ends} 양쪽 스지 · 선언패 포함` : `${this.dir(a, r.l)} 리치 선언패 ${ends}의 스지예요`, l3: PRINCIPLE.decl, con: `현물이 아니라 선언패의 스지예요`, note: PRINCIPLE.decl, ...river(rd) };
+    if (r.kind === "suji") return { full: true, l2: r.sides > 1 ? `${d}에게 ${ends} 양쪽 스지예요` : own ? `${d}가 버린 ${ends}의 스지예요` : `${this.dir(a, r.l)} 리치 뒤 통과된 ${ends}의 스지예요`, l3: PRINCIPLE.suji, con: `현물이 아니라 ${ends}의 스지예요`, note: PRINCIPLE.suji, ...river(rd) };
+    if (r.kind === "wall") return { full: true, wall: true, l2: `${wall} 네 장이 모두 보여요`, l3: `양면으로는 ${nm}을 기다릴 수 없어요`, con: `현물은 아니지만 ${wall}이 벽이에요`, note: "벽이어도 양면 말고 다른 대기는 있어요", ...(r.walls.length === 1 || wall.length === 2 ? { pics: [[1, 2, 3, 4].map(() => r.s + r.walls[0]), []] } : {}) };
+    if (r.kind === "mix") return { full: true, l2: `${ends} 스지와 ${wall} 벽으로 양면을 피해요`, l3: PRINCIPLE.suji, con: `현물이 아니라 스지와 벽이에요`, note: PRINCIPLE.suji, ...river(rd) };
+    if (r.kind === "half") return { full: false, l2: `${d}에게 ${ends} 쪽만 스지예요`, l3: `${two(r.open[0])} 양면에는 걸릴 수 있어요`, con: `${ends} 쪽만 스지라 부족해요`, note: `${two(r.open[0])} 양면에는 걸릴 수 있어요`, ...river(rd) };
+    return { full: false, note: r.open.length > 1 ? "양쪽 양면에 모두 걸릴 수 있어요" : `${two(r.open[0])} 양면에 걸릴 수 있어요` };
+  }
+
   dir(a, l) { return ["", "오른쪽", "맞은편", "왼쪽"][(l - a.me + 4) % 4]; }
   who(a, ls) { return ls.length === 1 ? `${this.dir(a, ls[0])} 상대` : ls.length === 2 ? `${this.dir(a, ls[0])}·${this.dir(a, ls[1])}` : "세 상대"; }
 
@@ -163,10 +207,18 @@ export class Coach {
   card(a, sel, lizhiMode = false) {
     const key = (sel || "") + (lizhiMode ? "*" : ""); return a.memo[key] || (a.memo[key] = this.makeCard(a, sel, lizhiMode));
   }
+  // 첫 줄 표지. 다른 상대의 위험을 현물 표시로 가리지 않도록 위험을 먼저 본다.
+  chip(a, c) {
+    if (c.risk !== null && c.risk >= COACH.riskHigh) return "위험";
+    if (c.risk !== null && c.risk >= COACH.riskSome) return "주의";
+    if (c.genbutsu) return "현물";
+    if (c.risk === null || c.safeFor.length && c.reads.some((r) => !r.kind || r.kind === "half")) return "";
+    const ks = c.reads.map((r) => r.kind); return ks.every((k) => k === "suji" || k === "mix") ? "스지" : ks.every((k) => k === "wall") ? "벽" : "";
+  }
   makeCard(a, sel, lizhiMode) {
     const r = a.rec, c = sel ? a.cand[sel] : r, x = c ? c.x : a.minX, threat = a.threats.length > 0;
     const info = a.state ? STATE[a.state] : a.riichi.length > 1 ? `${a.riichi.length}명 리치` : a.riichi.length ? `${this.dir(a, a.riichi[0])} 리치` : a.open.length ? "운 상대 주의" : "";
-    const risk = threat && c && c.risk !== null ? (c.genbutsu ? "현물" : c.risk >= COACH.riskHigh ? "위험" : c.risk >= COACH.riskSome ? "주의" : "") : "";
+    const risk = threat && c ? this.chip(a, c) : "";
     const o = { state: a.state, info, head: x <= 0 ? "텐파이" : `${x}샹텐`, risk, tone: "rec", l2: "", l3: "" };
     if (!c) {
       const k = a.adv && a.adv.kind, T = { hule: ["화료 추천", "지금 화료할 수 있어요"], gang: ["깡 추천", "같은 패 네 장이 모였어요"], pingju: ["유국 추천", "이번 국을 다시 시작할 수 있어요"] }[k] || ["", ""];
@@ -174,6 +226,7 @@ export class Coach {
     }
     const lz = a.adv.kind === "lizhi", other = !!(sel && r && (sel !== r.p || (lz && !lizhiMode)));
     if (other) return { ...o, title: `${tileName(sel)} 선택`, compare: true, ...this.compare(a, c, r, lizhiMode) };
+    if (sel && !r) { const k = { hule: "화료", gang: "깡", pingju: "유국" }[a.adv.kind]; return { ...o, title: `${tileName(sel)} 선택`, tone: "even", compare: true, l2: k ? `추천은 ${k}${k === "화료" ? "예요" : "이에요"}` : "추천과 비교할 수 없어요", l3: "" }; }
     const why = a.lesson || this.reason(a, c);
     return { ...o, title: `${sel ? "✓ " : ""}${tileName(c.p)} ${lz ? "리치 추천" : "추천"}`, ...why };
   }
@@ -211,8 +264,8 @@ export class Coach {
   tenpaiLines(a, c) {
     const t = this.tenpai(a.player, c, a.rule), lz = a.adv.kind === "lizhi", l2 = t.left ? `${t.name} ${t.left}장 대기` : `${t.name} 대기 · 남은 패 없음`;
     let l3 = "텐파이 · 한 장만 더 오면 완성이에요";
-    if (t.furiten) l3 = "후리텐 · 내가 버린 대기패라 론은 못 해요";
-    else if (lz) l3 = PRINCIPLE.riichi;
+    if (t.furiten) l3 = "후리텐 · 버렸던 패라 론은 못 해요";
+    else if (lz) l3 = t.noYaku.length === t.tiles.length ? "역이 없는 손도 리치하면 론할 수 있어요" : PRINCIPLE.riichi;
     else if (t.noYaku.length) l3 = a.menzen ? "역이 없으면 론할 수 없어요" : t.noYaku.length === t.tiles.length ? "론할 역이 없어요" : `${waitName(t.noYaku)}${base(t.noYaku.at(-1)) === "z3" ? "는" : "은"} 론할 역이 없어요`;
     else if (t.yaku.length) l3 = `${t.yaku[0]} · 역이 있어 론할 수 있어요`;
     return { key: "tenpai", l2, l3 };
@@ -224,9 +277,10 @@ export class Coach {
     if (a.adv.kind === "lizhi") return this.tenpaiLines(a, r);
     if (a.threats.length && r.safeFor.length) return this.safeLines(a, r, keep);
     if (a.threats.length && r.risk !== null) {
-      const safest = Math.min(...all.map((c) => c.risk)), low = r.risk <= safest + 0.005, noSafe = all.every((c) => !c.safeFor.length);
-      if (keep && r.x <= 1 && r.risk >= COACH.riskHigh) return { key: "push", l2: `위험하지만 ${r.x ? "1샹텐을" : "텐파이를"} 지켜요`, l3: "현물이 아니라서 론당할 수 있어요" };
+      const safest = Math.min(...all.map((c) => c.risk)), low = r.risk <= safest + 0.005, noSafe = all.every((c) => !c.safeFor.length), g = this.guardLines(a, r);
+      if (keep && r.x <= 1 && r.risk >= COACH.riskHigh) return { key: "push", l2: `위험하지만 ${r.x ? "1샹텐을" : "텐파이를"} 지켜요`, l3: "현물이 아니라서 론당할 수 있어요", ...(g && g.note ? { l3: g.note, ...(g.river ? { river: g.river, mark: "suji" } : {}) } : {}) };
       if (!keep && near.every((c) => c.risk > r.risk + 0.005)) return { key: "retreat", l2: `${STEP[r.x - a.minX]} 단계 돌아가고 위험을 낮춰요`, l3: "방총하면 그 점수를 혼자 내야 해요" };
+      if (g && g.full && r.risk < COACH.riskHigh && a.state !== "attack") return { key: g.wall ? "wall" : "suji", l2: g.l2, l3: g.l3, ...this.hl(g) };
       if (r.risk >= COACH.riskHigh || !keep) return { key: "least", l2: low ? "Miai 예측 위험이 가장 낮은 패예요" : "방총 위험이 있는 패예요", l3: noSafe ? "현물이 없으면 덜 위험한 패를 찾아요" : "현물이 아니면 론당할 수 있어요" };
       if (r.p[0] === "z" && a.seen[r.p] >= 3 && a.state !== "attack") return { key: "honor3", l2: `${tileName(r.p)}${r.p === "z3" ? "가" : "이"} 이미 ${a.seen[r.p]}장 보여요`, l3: "많이 보인 자패는 론당할 모양이 적어요" };
     }
@@ -235,12 +289,15 @@ export class Coach {
     return list.reduce((m, v) => ((this.told[v.key] || 0) < (this.told[m.key] || 0) ? v : m));
   }
 
+  hl(g) { return g.river ? { river: g.river, mark: g.mark } : g.pics ? { pics: g.pics } : {}; }
+
   safeLines(a, r, keep) {
     const ls = r.safeFor, river = ls.map((l) => this.safe[l].get(base(r.p))), rest = a.threats.filter((l) => !ls.includes(l)), nm = tileName(r.p);
-    if (rest.length) return { key: "safe1", river, l2: `${this.who(a, ls)}의 현물이에요`, l3: `${this.who(a, rest)}에게는 현물이 아니에요` };
+    if (rest.length) return { key: "safe1", river, l2: `${this.who(a, ls)}의 현물이에요`, l3: r.reads.length && r.reads.every((v) => v.kind === "suji") ? `${this.who(a, rest)}에게는 스지일 뿐이에요` : `${this.who(a, rest)}에게는 현물이 아니에요` };
+    if (r.by !== null) return { key: "safeBut", river, l2: `${this.who(a, ls)}의 현물이에요`, l3: `${this.who(a, r.by)}에게는 주의가 필요해요` };
     if (ls.length > 1) return { key: "safeAll", river, l2: `${this.who(a, ls)} 모두의 현물이에요`, l3: "현물 · 그 상대들은 론할 수 없어요" };
     const d = this.who(a, ls);
-    if (a.changed && a.state === "defend" && r.x >= 1) return { key: "defend", river, l2: `텐파이까지 ${STEP[r.x]} 단계 남았어요`, l3: `${d}의 현물로 방총을 피해요` };
+    if (a.changed && a.state === "defend" && r.x >= 1) return { key: "defend", river, l2: `${d} 현물 · ${r.x > 4 ? `아직 ${r.x}샹텐` : `텐파이까지 ${STEP[r.x]} 단계`}`, l3: "완성이 멀수록 안전패의 가치가 커져요" };
     const own = { key: "safe", river, l2: river[0].l === ls[0] ? `${d}가 이미 버린 ${nm}이에요` : `${this.dir(a, ls[0])} 리치 뒤에 통과된 ${nm}이에요`, l3: PRINCIPLE.genbutsu };
     if (r.p === "z3") own.l2 = own.l2.replace("서이에요", "서예요");
     return keep && r.x <= 1 && (this.told.safeKeep || 0) < (this.told.safe || 0) ? { key: "safeKeep", river, l2: `${r.x ? "1샹텐을" : "텐파이를"} 지키는 현물이에요`, l3: `${d}는 이 패로 론할 수 없어요` } : own;
@@ -252,10 +309,11 @@ export class Coach {
     const fu = r.after._fulou.join(""), tiles = this.tilesOf(r.after), md = a.md;
     if (keep) {
       const y = this.ryanmen(r)[0];
-      if (y && r.x <= 2) add("ryanmen", "양면을 유지해요", PRINCIPLE.ryanmen, { pics: [[y.s + y.n, y.s + (y.n + 1)], [y.s + (y.n - 1), y.s + (y.n + 2)]] });
+      if (y && r.x <= 2) add("ryanmen", "양면을 남겨요", PRINCIPLE.ryanmen, { pics: [[y.s + y.n, y.s + (y.n + 1)], [y.s + (y.n - 1), y.s + (y.n + 2)]] });
       const alone = s === "z" ? !left.z[n] : ![n - 2, n - 1, n, n + 1, n + 2].some((k) => k >= 1 && k <= 9 && left[s][k]);
       if (alone) add(s === "z" ? "honor" : "lone", s === "z" ? `${josa(r.p, "은", "는")} 한 장뿐인 자패예요` : `${josa(r.p, "은", "는")} 이어지는 패가 없어요`, s === "z" ? PRINCIPLE.honor : n === 1 || n === 9 ? PRINCIPLE.edge : PRINCIPLE.lone);
-      if (r.u === best) add("ukeire", `유효패가 ${r.u}장으로 가장 많아요`, PRINCIPLE.ukeire);
+      const w = s !== "z" && this.weakPair(r); if (w) add(w.key, `${run(s, w.two)} ${w.name}을 풀어요`, `${w.name}은 ${run(s, [w.want])} 한 종류만 기다려요`);
+      if (r.u === best) add("ukeire", `유효패 ${r.kinds}종 ${r.u}장으로 가장 많아요`, PRINCIPLE.ukeire);
     }
     // 타점과 역: 버린 뒤의 손패만 보고 말한다
     if (!r.dora && Object.values(a.cand).some((c) => c.dora) && keep) add("dora", "도라를 버리지 않고 진행해요", PRINCIPLE.dora);
@@ -267,34 +325,63 @@ export class Coach {
     else if (!out.length) add("keep", `${r.x}샹텐을 유지해요 · 유효패 ${r.u}장`, PRINCIPLE.shanten);
     return out;
   }
+  // 버리는 패가 다른 패와 섞이지 않은 변짱·간짱의 한 장인지
+  weakPair(r) {
+    const s = r.p[0], n = +base(r.p)[1], b = r.after._bingpai[s], near = (k, skip) => [k - 2, k - 1, k, k + 1, k + 2].filter((v) => v >= 1 && v <= 9 && v !== skip && b[v]);
+    const ns = near(n); if (ns.length !== 1 || ns[0] === n || b[ns[0]] !== 1) return null;
+    const m = ns[0]; if (near(m).some((v) => v !== m)) return null;
+    const two = [Math.min(n, m), Math.max(n, m)], [lo, hi] = two;
+    if (hi - lo === 2) return { key: "kanchan", name: "간짱", two, want: lo + 1 };
+    return lo === 1 ? { key: "penchan", name: "변짱", two, want: 3 } : hi === 9 ? { key: "penchan", name: "변짱", two, want: 7 } : null;
+  }
   tilesOf(sp) { const o = sp._fulou.flatMap((m) => m.match(/\d/g).map((n) => base(m[0] + n))); for (const s of "mpsz") for (let n = 1; n < sp._bingpai[s].length; n++) for (let i = 0; i < sp._bingpai[s][n]; i++) o.push(s + n); return o; }
 
-  // 선택한 패(c)와 추천패(r)의 확인 가능한 차이. 불리한 점과 유리한 점이 함께 있으면 우열을 말하지 않는다(흰색).
+  // 선택한 패(c)와 추천패(r)의 확인 가능한 차이.
+  // 불이익은 큰 것(major)과 작은 것으로 나눈다. 큰 불이익만 있을 때 노랑, 장점이 함께 있거나 차이가 작으면 흰색이다.
   compare(a, c, r, lizhiMode) {
     if (a.adv.kind === "lizhi" && !lizhiMode && c.x === 0) return { tone: "even", l2: "추천은 리치예요", l3: PRINCIPLE.riichi };
-    const cons = [], pros = [], nm = tileName(c.p), threat = a.threats.length > 0, d = c.risk !== null && r.risk !== null ? c.risk - r.risk : 0;
-    const lost = r.safeFor.filter((l) => !c.safeFor.includes(l)), gain = c.safeFor.filter((l) => !r.safeFor.includes(l));
-    const danger = threat && c.risk !== null && c.risk >= COACH.riskHigh && d >= COACH.riskGap;
+    const cons = [], pros = [], threat = a.threats.length > 0, d = c.risk !== null && r.risk !== null ? c.risk - r.risk : 0, some = c.risk === null || c.risk >= COACH.riskSome;
+    const con = (major, lead, also, l3, hl = {}) => cons.push({ major, lead, also, l3, hl });
+    const lost = r.safeFor.filter((l) => !c.safeFor.includes(l)), gain = c.safeFor.filter((l) => !r.safeFor.includes(l)), g = threat ? this.guardLines(a, c) : null;
+    const danger = threat && c.risk !== null && c.risk >= COACH.riskHigh && d >= COACH.riskGap, by = c.by !== null && c.genbutsu ? `${this.who(a, c.by)}에게는 주의가 필요해요` : "";
     const far = c.x - r.x, what = c.x === 0 ? "대기패" : "유효패";
-    if (danger) cons.push(["추천패보다 방총 위험이 높아요", "", "현물이 아니면 론당할 수 있어요"]);
-    if (lost.length) cons.push([`${this.who(a, lost)}의 현물이 아니에요`, `${this.who(a, lost)}의 현물이 아니에요`, `${this.who(a, lost)}의 현물은 ${tileName(r.p)}${base(r.p) === "z3" ? "예요" : "이에요"}`, { river: lost.map((l) => this.safe[l].get(base(r.p))) }]);
-    if (threat && !danger && d >= COACH.riskGap) cons.push(["추천패보다 방총 위험이 높아요", "방총 위험도 더 높아요", "Miai의 방총 예측을 비교했어요"]);
-    if (far > 0) {
-      const t = r.x === 0 ? (a.wasTenpai ? "텐파이가 깨져요" : "텐파이가 안 돼요") : `${c.x}샹텐으로 ${STEP[far]} 단계 멀어져요`, b = this.broken(r, c.p);
-      cons.push(b && r.p !== c.p ? [b.text, t, t, { link: b.link }, t] : [t, t, PRINCIPLE.shanten]);
+    // 수비 우선일 때 추천패만큼 안전하거나 예측 위험이 낮으면, 손이 늦어지는 것은 큰 불이익으로 보지 않는다.
+    const fold = a.state === "defend" && ((!lost.length && d <= 0.005) || !some), grow = !fold;
+    if (danger) con(true, "추천패보다 방총 위험이 높아요", "", (g && g.note) || by || "현물이 아니면 론당할 수 있어요", g && g.river ? this.hl(g) : {});
+    if (lost.length) {
+      const one = a.threats.length === 1, no = `${this.who(a, lost)}의 현물이 아니에요`;
+      if (one && g && g.con) con(some, g.con, no, g.note, g.river ? this.hl(g) : {});
+      else con(some, no, no, some ? (g && g.note) || `${this.who(a, lost)}의 현물은 ${tileName(r.p)}${base(r.p) === "z3" ? "예요" : "이에요"}` : "Miai 예측 위험은 낮은 편이에요", some && !(g && g.note) ? { river: lost.map((l) => this.safe[l].get(base(r.p))) } : {});
     }
-    if (c.dora > r.dora) cons.push(["도라를 버리게 돼요", "도라도 버리게 돼요", PRINCIPLE.dora]);
-    if (!far && c.u < r.u) cons.push([`${what}가 ${r.u - c.u}장 적어요`, `${what}도 ${r.u - c.u}장 적어요`, c.x === 0 ? "대기패가 많을수록 화료하기 쉬워요" : PRINCIPLE.ukeire]);
-    if (gain.length) pros.push([`${this.who(a, gain)}의 현물이에요`]);
-    if (threat && d <= -COACH.riskGap) pros.push(["방총 위험은 더 낮아요"]);
-    if (far < 0) pros.push([c.x === 0 ? "텐파이가 돼요" : `${c.x}샹텐으로 더 가까워요`]);
-    if (c.dora < r.dora) pros.push(["도라를 지켜요"]);
-    if (!far && c.u > r.u) pros.push([`${what}는 ${c.u - r.u}장 더 많아요`]);
-    if (!cons.length && !pros.length) return { tone: "even", l2: `추천패와 샹텐·${what}가 같아요`, l3: "" };
-    const m = cons[0], tone = danger ? "bad" : cons.length && !pros.length ? "warn" : "even";
-    if (!m) return { tone, l2: pros[0][0], l3: pros[1] ? pros[1][0] : "어느 쪽이 낫다고 단정할 수는 없어요" };
-    if (pros.length && !danger) return { tone, l2: m[4] || m[0], l3: `대신 ${pros[0][0]}`, ...(m[3] || {}) };
-    return { tone, l2: m[0], l3: m[4] ? m[4] : cons[1] ? cons[1][4] || cons[1][1] : m[2], ...(danger && cons[1] && cons[1][3] ? cons[1][3] : m[3] || {}) };
+    if (threat && !danger && d >= COACH.riskGap) con(true, "추천패보다 방총 위험이 높아요", "방총 위험도 더 높아요", (g && g.note) || by || "Miai의 방총 예측을 비교했어요", g && g.river ? this.hl(g) : {}), (cons.at(-1).gap = true);
+    if (far > 0) {
+      const t = r.x === 0 ? (a.wasTenpai ? "텐파이가 깨져요" : "텐파이가 안 돼요") : `${c.x}샹텐으로 ${STEP[far]} 단계 멀어져요`, b = grow && r.p !== c.p ? this.broken(r, c.p) : null;
+      if (b) { con(true, b.text, t, t, { link: b.link }); cons.at(-1).step = t; } else con(grow, t, t, grow ? PRINCIPLE.shanten : "지금은 안전이 먼저인 상황이에요");
+    }
+    if (c.dora > r.dora) con(grow, "도라를 버리게 돼요", "도라도 버리게 돼요", PRINCIPLE.dora);
+    if (!far && c.u < r.u) {
+      const big = grow && bigDrop(c.x, r.u, c.u), miss = r.live.filter((t) => !c.live.includes(t)), nm = waitName(miss), ga = miss.length && miss.at(-1) === "z3" ? "가" : "이";
+      const why = !miss.length || nm.length > 11 ? (c.x === 0 ? "대기패가 많을수록 화료하기 쉬워요" : PRINCIPLE.ukeire) : c.x === 0 ? `${nm}${ga} 나와도 화료할 수 없어요` : `${nm}${ga} 와도 진전이 없어요`;
+      if (!c.u) con(true, `남은 ${what}가 없어요`, `남은 ${what}도 없어요`, "네 장이 모두 보이면 기다릴 수 없어요");
+      else con(big, `${what}가 ${r.u - c.u}장 적어요`, `${what}도 ${r.u - c.u}장 적어요`, big ? why : grow ? PRINCIPLE.small : "지금은 안전이 먼저인 상황이에요");
+    }
+    if (c.x === 0 && r.x === 0) { const fc = this.tenpai(a.player, c, a.rule).furiten, fr = this.tenpai(a.player, r, a.rule).furiten; if (fc && !fr) con(true, "후리텐이 돼서 론할 수 없어요", "후리텐이라 론도 못 해요", "내가 버린 패로는 론할 수 없어요"); if (fr && !fc) pros.push("후리텐이 아니라 론할 수 있어요"); }
+    if (gain.length) pros.push(`${this.who(a, gain)}의 현물이에요`);
+    // 위험이 3%p 이상 낮거나, 절반 이하이면서 1%p 이상 낮으면 안전을 얻은 선택으로 본다.
+    if (threat && (d <= -COACH.riskGap || (d <= -0.01 && c.risk <= r.risk / 2))) pros.push("방총 위험은 더 낮아요");
+    if (far < 0) pros.push(c.x === 0 ? "텐파이가 돼요" : `${c.x}샹텐으로 더 가까워요`);
+    if (c.dora < r.dora) pros.push("도라를 지켜요");
+    if (!far && c.u > r.u) pros.push(`${what}는 ${c.u - r.u}장 더 많아요`);
+    if (!cons.length && !pros.length) return { tone: "even", l2: `추천패와 샹텐·${what}가 같아요`, l3: by };
+    // 현물 대신 스지·벽인 패를 골랐으면 그 차이를 먼저 알려 주고, 손의 손해는 다음 줄에 둔다.
+    const read = !danger && g && g.con ? cons.find((v) => v.lead === g.con) : null, rank = (v) => (v === read ? 0 : v.major ? 1 : 2);
+    const list = cons.slice().sort((x, y) => rank(x) - rank(y)), m = list[0], tone = danger ? "bad" : cons.some((v) => v.major) && !pros.length ? "warn" : "even";
+    if (!m) return { tone, l2: pros[0], l3: by || pros[1] || "어느 쪽이 낫다고 단정할 수는 없어요", ...(gain.length ? { river: gain.map((l) => this.safe[l].get(base(c.p))) } : {}) };
+    if (by && !danger) return { tone, l2: m.step || m.lead, l3: by, ...m.hl }; // 현물인데 주의 표시가 붙은 까닭을 먼저 알려 준다
+    if (pros.length && !danger) return { tone, l2: m.step || m.lead, l3: m === read ? pros[0] : `대신 ${pros[0]}`, ...m.hl };
+    const nx = list.slice(1).find((v) => !(m === read && v.gap)); // 스지 설명 뒤에 같은 위험 이야기를 되풀이하지 않는다
+    if (m !== read && !danger && threat && g && g.full && !m.hl.link && !(nx && nx.major)) return { tone, l2: m.lead, l3: g.note, ...(g.river ? this.hl(g) : {}) };
+    return { tone, l2: m.lead, l3: m.step || (danger || !nx || !nx.major ? m.l3 : nx.step || nx.also), ...m.hl };
   }
 
   // 울기·론 선택
