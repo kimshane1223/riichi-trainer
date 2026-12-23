@@ -343,7 +343,7 @@ export class Coach {
     const cons = [], pros = [], threat = a.threats.length > 0, d = c.risk !== null && r.risk !== null ? c.risk - r.risk : 0, some = c.risk === null || c.risk >= COACH.riskSome;
     const con = (major, lead, also, l3, hl = {}) => cons.push({ major, lead, also, l3, hl });
     const lost = r.safeFor.filter((l) => !c.safeFor.includes(l)), gain = c.safeFor.filter((l) => !r.safeFor.includes(l)), g = threat ? this.guardLines(a, c) : null;
-    const danger = threat && c.risk !== null && c.risk >= COACH.riskHigh && d >= COACH.riskGap, by = c.by !== null && c.genbutsu ? `${this.who(a, c.by)}에게는 주의가 필요해요` : "";
+    const danger = threat && c.risk !== null && c.risk >= COACH.riskHigh && d >= COACH.riskGap, by = c.by !== null && c.genbutsu ? `${c.safeFor.length > 1 ? "두 명" : this.dir(a, c.safeFor[0])}에겐 현물 · ${c.by.length > 1 ? "나머지는" : `${this.dir(a, c.by[0])}은`} 주의해요` : "";
     const far = c.x - r.x, what = c.x === 0 ? "대기패" : "유효패";
     // 수비 우선일 때 추천패만큼 안전하거나 예측 위험이 낮으면, 손이 늦어지는 것은 큰 불이익으로 보지 않는다.
     const fold = a.state === "defend" && ((!lost.length && d <= 0.005) || !some), grow = !fold;

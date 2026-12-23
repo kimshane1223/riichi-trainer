@@ -89,9 +89,9 @@ t = mk({ hand: D, riichi: [3], safe: { 3: ["z4"] }, risk: { m9: .01 }, rec: "z4"
 t = mk({ hand: D, riichi: [1, 3], safe: { 1: ["s7"], 3: ["s4"] }, risk: { s7: [.2, 0, .01] }, rec: "s7", win: .01 }); eq("한 명 현물·한 명 스지", [t.a.rec.risk, ...L(t.card()), t.card().risk], [.01, "오른쪽 상대의 현물이에요", "왼쪽 상대에게는 스지일 뿐이에요", "스지"]);
 t = mk({ hand: D, riichi: [1, 3], safe: { 3: ["s4"], 1: ["z4"] }, risk: { s7: [.03, 0, .01], z4: 0 }, rec: "z4", win: .01 }); eq("한 명의 스지만으로 안전하다고 하지 않음", [t.card("s7").risk, /스지/.test(t.card("s7").risk), t.c.guardLines(t.a, t.a.cand.s7).l3], ["주의", false, "오른쪽 상대에게는 양면도 조심해요"]);
 t = mk({ hand: D, riichi: [3], safe: { 3: ["z4"] }, risk: { z4: [0, .04, 0] }, rec: "z4", win: .01 }); eq("현물이어도 다른 상대 주의를 숨기지 않음", [t.card().risk, ...L(t.card())], ["주의", "왼쪽 상대의 현물이에요", "맞은편 상대에게는 주의가 필요해요"]);
-t = mk({ hand: D, riichi: [3], safe: { 3: ["z4"] }, risk: { z4: [0, .09, 0] }, rec: "z3", win: .01 }); eq("현물이어도 다른 상대에게 위험하면 빨강", [t.card("z4").tone, t.card("z4").risk, t.card("z4").l3], ["bad", "위험", "맞은편 상대에게는 주의가 필요해요"]);
-t = mk({ hand: D, riichi: [3], safe: { 3: ["z4", "p4"] }, risk: { p4: [0, .03, 0] }, rec: "z4", win: .01 }); eq("현물을 골라도 주의할 상대를 알려 줌", [t.card("p4").risk, t.card("p4").l3], ["주의", "맞은편 상대에게는 주의가 필요해요"]);
-t = mk({ hand: D, riichi: [3], safe: { 3: ["z4", "p4"] }, risk: { p4: [.012, .013, 0] }, rec: "z4", win: .01 }); eq("두 상대를 합쳐 주의가 되면 둘 다 표시", [t.card("p4").risk, t.card("p4").l3], ["주의", "오른쪽·맞은편에게는 주의가 필요해요"]);
+t = mk({ hand: D, riichi: [3], safe: { 3: ["z4"] }, risk: { z4: [0, .09, 0] }, rec: "z3", win: .01 }); eq("현물이어도 다른 상대에게 위험하면 빨강", [t.card("z4").tone, t.card("z4").risk, t.card("z4").l3], ["bad", "위험", "왼쪽에겐 현물 · 맞은편은 주의해요"]);
+t = mk({ hand: D, riichi: [3], safe: { 3: ["z4", "p4"] }, risk: { p4: [0, .03, 0] }, rec: "z4", win: .01 }); eq("현물을 골라도 주의할 상대를 알려 줌", [t.card("p4").risk, t.card("p4").l3], ["주의", "왼쪽에겐 현물 · 맞은편은 주의해요"]);
+t = mk({ hand: D, riichi: [3], safe: { 3: ["z4", "p4"] }, risk: { p4: [.012, .013, 0] }, rec: "z4", win: .01 }); eq("두 상대를 합쳐 주의가 되면 둘 다 표시", [t.card("p4").risk, t.card("p4").l3], ["주의", "왼쪽에겐 현물 · 나머지는 주의해요"]);
 eq("현물 상대의 예측값은 0", mk({ hand: D, riichi: [3], safe: { 3: ["z4"] }, risk: { z4: [0, 0, .3] }, rec: "z4", win: .01 }).a.rec.risk, 0);
 // 6. 안전을 얻은 선택과 수비 중의 후퇴는 노랑이 아니다
 t = mk({ hand: D, riichi: [3], safe: { 3: ["m9", "z4"] }, risk: { p4: .09 }, rec: "z4", win: .01 }); eq("수비 중 같은 현물", t.card("m9").tone, "even");
