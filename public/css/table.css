@@ -48,6 +48,7 @@ html, body { margin: 0; height: 100%; background: #0a1424; overflow: hidden; fon
 .pond .row { gap: 0; align-items: flex-start; }
 .ohand { --w: 18px; display: flex; gap: 1px; align-items: flex-end; }
 .ohand .gap { margin-left: 5px; }
+.ohand .stack { --w: 12px; } /* 가깡으로 겹친 두 장이 손패 높이를 넘지 않게 한다 */
 .melds { display: flex; gap: 4px; align-items: flex-end; }
 .meld { display: flex; align-items: flex-end; gap: 0; }
 .cnt { font-size: 13px; color: var(--muted); margin-left: 4px; }

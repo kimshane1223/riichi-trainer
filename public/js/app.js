@@ -45,7 +45,7 @@ function meld(m) {
   if (m.replace(/0/g, "5").match(/^[mpsz](\d)\1\1/)) {
     const jia = /[+=-]\d$/.test(m);
     const side = el("row", jia ? [] : [tile(s + nn[nn.length - 1], "side")]);
-    if (jia) { const st = el("", [tile(s + nn[nn.length - 1], "side"), tile(s + nn[nn.length - 2], "side")]); st.style.display = "flex"; st.style.flexDirection = "column-reverse"; side.append(st); }
+    if (jia) { const st = el("stack", [tile(s + nn[nn.length - 1], "side"), tile(s + nn[nn.length - 2], "side")]); st.style.display = "flex"; st.style.flexDirection = "column-reverse"; side.append(st); }
     const first = tile(s + nn[0]);
     const mids = (!jia && nn.length === 4 ? nn.slice(1, 3) : nn.slice(1, 2)).map((n) => tile(s + n));
     if (d === "+") box.append(first, ...mids, side);
