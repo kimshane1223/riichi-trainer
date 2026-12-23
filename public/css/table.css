@@ -20,7 +20,10 @@ html, body { margin: 0; height: 100%; background: #0a1424; overflow: hidden; fon
 .slot { flex: none; width: calc(var(--w) - 2px); height: calc(var(--w) * 1.36 - 2px); margin: 1px; border: 1.5px dashed #7f97b8; border-radius: 4px; display: flex; align-items: center; justify-content: center; }
 .slot span { font-size: 12px; line-height: 1; color: var(--muted); }
 .t.gone { opacity: .8; }
-.t.last { outline: 2px solid rgba(255,255,255,.85); outline-offset: 0; }
+.t.tg { filter: brightness(.66); }
+/* 고른 패와 같은 종류: 테두리는 다른 표시가 쓰므로 바탕색만 바꾼다 */
+.t.same { background: linear-gradient(#a9dcff, #7fc3f5); }
+.t.last { outline: 2.5px solid #fff; outline-offset: 0; box-shadow: 0 0 9px rgba(255,255,255,.75); z-index: 1; filter: none; }
 .t.proof { outline: 3px solid var(--mint); outline-offset: 0; box-shadow: 0 0 12px var(--mint); z-index: 2; opacity: 1; }
 /* 스지 근거: 현물(민트 실선)과 구분되는 연보라 점선 */
 .t.suji { outline: 3px dashed var(--suji); outline-offset: 0; box-shadow: 0 0 10px var(--suji); z-index: 2; opacity: 1; }
@@ -67,7 +70,7 @@ html, body { margin: 0; height: 100%; background: #0a1424; overflow: hidden; fon
 #hand .t.adv { box-shadow: 0 0 0 3px var(--mint), 0 4px 0 #baac8e; }
 #hand .t.adv.sel { box-shadow: 0 0 0 3px var(--pick), 0 0 0 6px var(--mint), 0 4px 0 #baac8e; }
 #hand .t .arrow { position: absolute; left: 50%; top: -17px; transform: translateX(-50%); width: 0; height: 0; border-left: 8px solid transparent; border-right: 8px solid transparent; border-top: 11px solid var(--mint); }
-#hand .t .check { position: absolute; right: -6px; top: -10px; width: 20px; height: 20px; border-radius: 10px; background: var(--mint); color: #063; font: 700 14px/20px sans-serif; text-align: center; }
+#hand .t .check { position: absolute; right: -6px; top: -5px; width: 20px; height: 20px; border-radius: 10px; background: var(--mint); color: #063; font: 700 14px/20px sans-serif; text-align: center; }
 #mymelds { position: absolute; right: 12px; bottom: 6px; --w: 38px; }
 
 /* 버튼 */
@@ -153,3 +156,19 @@ html, body { margin: 0; height: 100%; background: #0a1424; overflow: hidden; fon
 #buttons button { position: relative; }
 #buttons button.adv::before { content: ""; position: absolute; left: 50%; top: -16px; transform: translateX(-50%); border-left: 8px solid transparent; border-right: 8px solid transparent; border-top: 11px solid var(--mint); }
 .dlg .opts { display: flex; gap: 18px; align-items: center; } .dlg .opts label { margin: 5px 0; }
+
+/* 같은 패 장수, 저장, 알림 */
+#look { position: absolute; left: 34px; bottom: 104px; height: 17px; font-size: 13.5px; line-height: 17px; color: #bfe4ff; white-space: pre; pointer-events: none; text-shadow: 0 1px 2px #0a1424; }
+#saveBtn { position: absolute; right: 202px; top: 8px; width: 40px; height: 40px; border-radius: 20px; border: 0; background: rgba(13,27,47,.72); color: var(--ink); font-size: 21px; line-height: 40px; padding: 0; }
+#saveBtn.on { color: var(--warn); } #saveBtn[hidden], #menuBtn[hidden] { display: none; }
+#modeBtn.drill { border-color: var(--warn); }
+#toast { position: absolute; left: 50%; top: 58px; transform: translateX(-50%); padding: 7px 16px; border-radius: 16px; background: rgba(8,18,33,.92); font-size: 15px; opacity: 0; transition: opacity .15s; pointer-events: none; white-space: nowrap; }
+#toast.on { opacity: 1; }
+/* 설정 줄 */
+.dlg .set { display: flex; align-items: center; gap: 8px; margin: 7px 0 4px; font-size: 14px; } .dlg .set b { white-space: nowrap; }
+.dlg .seg { display: flex; border: 1px solid var(--edge); border-radius: 8px; overflow: hidden; margin-right: 8px; }
+.dlg .seg label { margin: 0; gap: 0; } .dlg .seg input { position: absolute; opacity: 0; width: 0; } .dlg .seg span { padding: 8px 10px; font-size: 14px; line-height: 16px; white-space: nowrap; }
+.dlg .seg input:checked + span { background: var(--accent); color: #06263a; font-weight: 700; }
+.dlg .kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0; }
+.dlg .kinds button { height: auto; min-height: 50px; text-align: left; border-radius: 9px; padding: 8px 12px; background: #1d3f73; box-shadow: none; } .dlg .kinds button:disabled { opacity: .5; }
+.dlg .kinds b { font-size: 16px; } .dlg .kinds i { font-style: normal; color: var(--accent); margin-left: 4px; } .dlg .kinds small { display: block; font: 500 13px/17px -apple-system, sans-serif; color: var(--muted); margin-top: 4px; }

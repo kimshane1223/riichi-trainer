@@ -1,8 +1,9 @@
-// 리치마작 연습 — 7단계: kobalab 엔진 + 2D 마작탁 + 사람 1명 / Miai AI 3명 + Miai 추천 + 교육형 코칭
+// 리치마작 연습 — 8단계: kobalab 엔진 + 2D 마작탁 + 사람 1명 / AI 3명(구성 선택) + Miai 추천 + 교육형 코칭 + 판단 훈련
 import { WIND, SAY, yaku, pingju, limitName } from "./ko.js";
-import { createEngine } from "../miai/client.js?v=8";
+import { createEngine } from "../miai/client.js?v=9";
 import { makeMiaiPlayer, Advisor, withCtxCapture } from "./players.js";
-import { Coach, tileName } from "./coach.js?v=8";
+import { Coach, tileName, base } from "./coach.js?v=9";
+import { KINDS, Tape, Store, classify, makeScene, readReply, actName, sameAct, kobalabPick } from "./scenes.js?v=9";
 import { parseMeld, m2k } from "./mjai.js";
 
 const $ = (id) => document.getElementById(id);
@@ -29,9 +30,10 @@ const file = (p) => p[0] === "z" ? HON[+p[1]] : SUIT[p[0]] + (p[1] === "0" ? "5-
 // 패 그림을 미리 받아 둔다. 처음 나온 패가 잠깐 빈 패로 보이지 않게 한다.
 const preload = ["m", "p", "s", "z"].flatMap((s) => (s === "z" ? "1234567" : "0123456789").split("").map((n) => { const i = new Image(); i.src = `tiles/${file(s + n)}.svg`; return i; }));
 window.__tilesReady = () => preload.filter((i) => i.complete && i.naturalWidth > 0).length;
+let lookBase = null; // 마작탁을 그리는 동안만 값이 있다. 같은 종류의 패(적5 포함)의 바탕색을 바꾼다
 function tile(p, cls = "") {
   const d = document.createElement("div");
-  d.className = "t " + cls;
+  d.className = "t " + cls + (lookBase && p && p !== "_" && base(p) === lookBase ? " same" : "");
   if (p === "_" || !p) d.classList.add("back");
   else { const i = document.createElement("img"); i.src = `tiles/${file(p)}.svg`; i.alt = p; i.draggable = false; d.append(i); d.dataset.p = p; if (p === "z5") d.classList.add("haku"); }
   return d;
@@ -93,7 +95,7 @@ function pond(he, highlightLast, marks = [], mark = "proof", md = null, l = 0, r
     const gone = /[+=-]$/.test(p), riichi = p.includes("*");
     let side = false;
     if (riichi || rotateNext) { if (gone) rotateNext = true; else { side = true; rotateNext = false; } if (riichi && gone) rotateNext = true; }
-    const t = gone && !marks.includes(i) ? slot(md ? calledAs(md, l, p) : "", r) : tile(p.slice(0, 2), (side ? "side " : "") + (gone ? "gone " : "") + (highlightLast && i === he._pai.length - 1 ? "last " : "") + (marks.includes(i) ? mark : ""));
+    const t = gone && !marks.includes(i) ? slot(md ? calledAs(md, l, p) : "", r) : tile(p.slice(0, 2), (side ? "side " : "") + (gone ? "gone " : "") + (r && showCut() && p.includes("_") ? "tg " : "") + (highlightLast && i === he._pai.length - 1 ? "last " : "") + (marks.includes(i) ? mark : ""));
     rows[Math.min(2, Math.floor(i / 6))].append(t);
   });
   return el("pond", rows);
@@ -107,10 +109,12 @@ const place = (node, [x, y, r]) => { node.classList.add("seat"); node.style.tran
 // ---------- 사람 플레이어 ----------
 class Human extends Majiang.Player {
   constructor() { super(); this.pending = null; this.sel = null; this.mode = "normal"; }
-  reply(r) { noteAfter(this, r); const cb = this.pending?.cb; this.pending = null; this.sel = null; this.mode = "normal"; clearUI(); if (cb) cb(r); render(); }
+  reply(r) { if (drill) return drillAnswer(r); capture(this, r); noteAfter(this, r); const cb = this.pending?.cb; this.pending = null; this.sel = null; this.mode = "normal"; clearUI(); if (cb) cb(r); render(); }
   action(msg, callback) {
+    if (live && live.human === this) { live.queue.push([msg, callback]); return; } // 판단 훈련 중에는 대국을 멈춰 둔다
+    if (!drill) tape.add(msg);
     this._cbNow = callback; this.advice = null; this.adviceRes = null; this.coached = null;
-    try { coach.observe(msg); if (msg.qipai) this.note = ""; } catch (e) { logError({ seat: 0, advisor: true, error: "해설 " + e.message }); }
+    try { this.prevState = coach.state; coach.observe(msg); if (msg.qipai) { this.note = ""; this.hadKinds = null; } } catch (e) { logError({ seat: 0, advisor: true, error: "해설 " + e.message }); }
     super.action(msg, callback);
     if (advisor) {
       const pid = this.pending ? this.pending.id : 0;
@@ -118,7 +122,7 @@ class Human extends Majiang.Player {
       advTrace.push({ obs: advisor.seq, msg: Object.keys(msg)[0], pid }); if (advTrace.length > 60) advTrace.shift();
     }
   }
-  wait(kind, data) { this.pending = { kind, cb: this._callback, id: ++pendingSeq, ...data }; this.note = ""; render(); }
+  wait(kind, data) { this.pending = { kind, cb: this._callback, id: ++pendingSeq, ...data }; this.note = ""; this.peek = null; render(); }
   action_kaiju() { this._callback(); }
   action_qipai() { this._callback(); }
   action_zimo(zimo, gangzimo) {
@@ -162,13 +166,21 @@ const HumanC = withCtxCapture(Human);
 let pendingSeq = 0, gameRule = null;
 let game = null, human = null, lastDapai = null, sayTimer = null;
 const settings = JSON.parse(localStorage.getItem("mj.settings") || '{"advice":true,"speed":2}');
+let drill = null, live = null; // 판단 훈련 상태, 그동안 멈춰 둔 대국
+const tape = new Tape(), store = new Store();
 // 도움 방식: learn(바로 보기) / train(고른 뒤 보기) / real(숨김). 예전에 추천을 꺼 둔 설정은 실전 모드로 이어받는다.
 if (!["learn", "train", "real"].includes(settings.mode)) settings.mode = settings.advice === false ? "real" : "learn";
 const MODES = { learn: ["학습", "추천과 해설을 바로 보여 줘요"], train: ["훈련", "패를 고르면 추천을 보여 줘요"], real: ["실전", "추천과 해설을 숨겨요"] };
 // 지금 추천을 보여도 되는지
-const showAdv = () => settings.mode === "learn" || (settings.mode === "train" && !!human && !!human.pending && human.revealed === human.pending.id);
+const showAdv = () => drill ? !!drill.done : settings.mode === "learn" || (settings.mode === "train" && !!human && !!human.pending && human.revealed === human.pending.id);
 if (settings.games !== 2) settings.games = 1; // 1 동풍전(기본), 2 반장전. 다음 대국부터 적용
 const gamesName = () => (settings.games === 2 ? "반장전" : "동풍전");
+// 상대가 한 번 두는 데 보여 주는 최소 시간(ms). 실제 계산이 더 걸리면 그만큼 기다린다.
+const PACES = [[200, "초고속"], [500, "빠르게"], [1000, "보통"], [1500, "천천히"], [2500, "관찰"]];
+if (!PACES.some(([v]) => v === settings.pace)) settings.pace = settings.speed === 1 ? 500 : 1000; // 예전 "상대 진행 빠르게" 설정을 이어받는다
+if (![0, 1, 2, 3].includes(settings.miai)) settings.miai = 3; // 상대 가운데 Miai의 수. 나머지는 kobalab
+const oppName = (n) => (n === 3 ? "Miai 3명" : n ? `Miai ${n} · kobalab ${3 - n}` : "kobalab 3명");
+const showCut = () => !!settings.cut && settings.mode !== "real"; // 쯔모기리 구분은 학습·훈련에서만
 const saveSettings = () => localStorage.setItem("mj.settings", JSON.stringify(settings));
 
 function clearUI() { $("buttons").innerHTML = ""; $("chooser").innerHTML = ""; }
@@ -180,7 +192,8 @@ function draw() {
   if (!human || !human._model.shan) return;
   const md = human._model, me = human._menfeng;
   const rel = (l) => (l - me + 4) % 4;
-  const card = currentCard(), marks = (card && card.river) || [];
+  const card = currentCard(), marks = (card && card.river) || [], look = human.sel ? base(human.selTile) : human.peek || null;
+  lookBase = look;
   // 정보
   const bao = md.shan.baopai;
   $("info").innerHTML = `${WIND[md.zhuangfeng]}${md.jushu + 1}국 · ${md.changbang}본장 · 공탁 ${md.lizhibang}`;
@@ -230,24 +243,32 @@ function draw() {
     const adv = human.advice;
     const advTile = adv && ((adv.kind === "dapai" && human.mode !== "lizhi") || (adv.kind === "lizhi" && human.mode === "lizhi"));
     if (showAdv() && advTile && ok && adv.p === p && (!!adv.tsumogiri === isZimo || !tiles.includes(p) || !zimo)) {
-      t.classList.add("adv"); t.append(el("arrow"));
-      if (human.sel === key) t.append(Object.assign(el("check"), { textContent: "✓" }));
+      t.classList.add("adv"); if (human.sel !== key) t.append(el("arrow")); // 고른 패는 체크 표시만 붙인다(장수 줄과 겹치지 않게)
+      else t.append(Object.assign(el("check"), { textContent: "✓" }));
     }
     t.onclick = (e) => {
-      e.stopPropagation(); if (!ok) return;
+      e.stopPropagation(); if (!ok) { human.peek = human.peek === base(p) ? null : base(p); human.sel = null; render(); return; } // 버릴 수 없을 때는 같은 패만 찾아본다
+      if (human.sel === key && drill && drill.done) return;
       if (human.sel === key) human.reply({ dapai: reply + (human.mode === "lizhi" ? "*" : "") });
-      else { human.sel = key; human.selTile = p; human.revealed = human.pending.id; render(); }
+      else { human.sel = key; human.selTile = p; human.peek = null; human.revealed = human.pending.id; render(); }
     };
     return t;
   };
   tiles.forEach((p, i) => hand.append(mk(p, false, i)));
   if (zimo) hand.append(mk(zimo, true));
   const mm = $("mymelds"); mm.innerHTML = ""; if (sp._fulou.length) mm.append(melds(sp._fulou));
+  lookBase = null; drawLook(look);
   drawButtons();
   drawCoach(card); drawSide(card); drawMode();
   stage.dataset.pid = human.pending ? human.pending.id : "";
 }
 
+// 고른 패가 몇 장 보이는지. 울려서 가져간 버림패는 후로 쪽에서 한 번만 센다.
+function drawLook(b) {
+  const box = $("look"); if (!b) { box.textContent = ""; return; }
+  const { seen, hand } = coach.visible(human), mine = hand.filter((p) => base(p) === b).length, all = seen[b] || 0;
+  box.textContent = `${tileName(b)}  내 손 ${mine}장 · 공개 ${all - mine}장 · 미확인 ${Math.max(0, 4 - all)}장`;
+}
 function btn(label, cls, fn, advKey) {
   const b = document.createElement("button"); b.textContent = label; b.className = cls;
   if (showAdv() && human.advice && human.advice.kind === advKey) b.classList.add("adv");
@@ -259,6 +280,7 @@ function chooser(list, make) {
 }
 function drawButtons() {
   const P = human.pending, bx = $("buttons"); bx.innerHTML = "";
+  if (drill && drill.done) { $("chooser").innerHTML = ""; bx.append(btn("그만", "skip", exitDrill), btn("다시", "skip", () => loadScene()), btn("다음", "", () => { drill.i++; loadScene(); })); return; }
   if (!P) return;
   if (P.kind === "zimo") {
     if (P.hule) bx.append(btn("쯔모", "hule", () => human.reply({ hule: "-" }), "hule"));
@@ -285,6 +307,7 @@ function noteAfter(h, r) {
   if (P.kind === "call" && did !== a.kind) h.note = `추천은 ${ADV_NAME[a.kind]}${/[화료치]$/.test(ADV_NAME[a.kind]) ? "였어요" : "이었어요"}`;
 }
 function coachCard() {
+  if (drill) return drillCard();
   if (settings.mode === "real" || !advisor) return null;
   const P = human.pending;
   if (!P) { const w = human._model.shoupai[human._menfeng] ? coach.waiting(human, gameRule) : null; return human.note ? { title: "지난 선택", tone: "even", l2: human.note, l3: "" } : w; }
@@ -300,13 +323,14 @@ const ACT = { hora: "화료", pon: "퐁", chi: "치", daiminkan: "깡", ankan: "
 function probs() {
   const P = human.pending, r = human.adviceRes; if (!settings.prob || !P || P.lizhiAuto || !showAdv() || !r || !r.top_k) return null;
   const nm = (m) => { if (/dahai$/.test(m.type)) { const p = m2k(m.pai); return (m.type === "reach_dahai" ? "리치 " : "") + (p[1] === "0" ? "적" : "") + tileName(p); } return ACT[m.type] || m.type; };
-  const list = r.top_k.filter((c) => c.mjai).map((c, i) => ({ i, sel: !!human.sel && c.mjai.type === "dahai" && m2k(c.mjai.pai) === human.selTile, name: nm(c.mjai), v: c.prob }));
-  const out = list.filter((c) => c.i < 3 && c.v >= 0.005 || c.sel).slice(0, 4).map((c) => `${c.name} ${c.v < 0.01 ? "1% 미만" : Math.round(c.v * 100) + "%"}`);
+  const list = r.top_k.filter((c) => c.mjai).map((c, i) => ({ i, sel: !!human.sel && c.mjai.type === "dahai" && m2k(c.mjai.pai) === human.selTile, name: nm(c.mjai), v: c.prob }))
+    .reduce((o, c) => { const s = o.find((x) => x.name === c.name); if (s) { s.v += c.v; s.sel = s.sel || c.sel; } else o.push(c); return o; }, []).map((c, i) => ({ ...c, i })); // 같은 패를 뽑은 것과 손의 것으로 나눠 준 확률은 합친다
+  const far = list.some((c) => c.sel && c.i > 2) || !!human.sel && !list.some((c) => c.sel), out = list.filter((c) => c.i < (far ? 2 : 3) && c.v >= 0.01 || c.sel).map((c) => `${c.name} ${c.v < 0.01 ? "1% 미만" : Math.round(c.v * 100) + "%"}`);
   if (human.sel && !list.some((c) => c.sel)) out.push(`${tileName(human.selTile)} 5위 밖`);
   return out;
 }
 // 해설 오류가 대국을 막지 않게 한다
-function currentCard() { try { const c = coachCard(), pr = probs(); return pr ? { ...(c || {}), side: { ...((c && c.side) || {}), prob: pr } } : c; } catch (e) { logError({ seat: 0, advisor: true, error: "해설 " + e.message }); return null; } }
+function currentCard() { try { const c = addWhy(coachCard()), pr = probs(); return pr ? { ...(c || {}), side: { ...((c && c.side) || {}), prob: pr } } : c; } catch (e) { logError({ seat: 0, advisor: true, error: "해설 " + e.message }); return null; } }
 function drawCoach(c) {
   const box = $("coach"), [l1, l2, l3] = box.children;
   if (!c || !c.l2) { box.className = ""; for (const l of box.children) l.textContent = ""; return; } // 숨길 때는 글도 지운다
@@ -330,19 +354,24 @@ function drawSide(c) {
     const w = el("waits" + (v.waits.length > 5 ? " many" : ""), v.waits.map((q) => { const d = el("w" + (q.n ? "" : " zero"), [tile(q.p), line("n", q.n + "장")]); if (q.no) d.append(line("ny", v.waits.length > 5 ? "×" : "역 없음")); return d; })); box.append(w);
   }
   for (const t of v.notes || []) box.append(line("note", t));
+  if (v.why && v.why.length) { box.append(line("sk", v.whyHead)); for (const t of v.why) box.append(line("note", t)); }
   if (v.prob && v.prob.length) { box.append(line("sk", "AI 선택 확률 (승률 아님)"), line("note", v.prob.join(" · "))); }
 }
 // 도움 방식을 대국 중에 바로 바꾼다: 학습 → 훈련 → 실전
 const MODE_KEYS = Object.keys(MODES), MODE_TAG = { learn: "추천 켬", train: "고른 뒤 보기", real: "추천 끔" };
 function setMode(m) { settings.mode = m; settings.advice = m !== "real"; saveSettings(); render(); }
-function drawMode() { const b = $("modeBtn"); b.hidden = !advisor; b.className = settings.mode; b.innerHTML = `<b>${MODES[settings.mode][0]}</b><small>${MODE_TAG[settings.mode]}</small>`; }
-$("modeBtn").onclick = (e) => { e.stopPropagation(); setMode(MODE_KEYS[(MODE_KEYS.indexOf(settings.mode) + 1) % 3]); };
-stage.addEventListener("click", () => { if (human && human.sel) { human.sel = null; render(); } });
+function drawMode() {
+  const b = $("modeBtn"), sv = $("saveBtn"); $("menuBtn").textContent = drill ? "✕" : "☰"; sv.hidden = !drill && !advisor && !human.pending;
+  const on = drill ? drill.scene.src === "saved" : !!human.pending && human.keep === human.pending.id; sv.textContent = on ? "★" : "☆"; sv.classList.toggle("on", on);
+  if (drill) { b.hidden = false; b.className = "drill"; b.innerHTML = `<b>판단 훈련</b><small>${drill.i + 1}/${drill.list.length}</small>`; return; }
+  b.hidden = !advisor; b.className = settings.mode; b.innerHTML = `<b>${MODES[settings.mode][0]}</b><small>${MODE_TAG[settings.mode]}</small>`; }
+$("modeBtn").onclick = (e) => { e.stopPropagation(); if (drill) return; setMode(MODE_KEYS[(MODE_KEYS.indexOf(settings.mode) + 1) % 3]); };
+stage.addEventListener("click", () => { if (human && (human.sel || human.peek)) { human.sel = human.peek = null; render(); } });
 
 // ---------- 발성 ----------
 const SAY_POS = [[500, 330], [700, 210], [500, 90], [300, 210]];
 function say(name, l) {
-  if (!human) return;
+  if (!human || live) return;
   const r = (l - human._menfeng + 4) % 4, d = el(""); d.textContent = SAY[name] || name;
   d.style.left = SAY_POS[r][0] + "px"; d.style.top = SAY_POS[r][1] + "px";
   $("say").append(d); setTimeout(() => d.remove(), 900);
@@ -381,26 +410,119 @@ function showPingju(pj, done) {
 }
 function showEnd(paipu) {
   const order = [0, 1, 2, 3].sort((a, b) => paipu.rank[a] - paipu.rank[b]);
-  const rows = order.map((id) => `<tr><td>${paipu.rank[id]}위</td><td>${id === 0 ? "<b>나</b>" : "AI " + id}</td><td>${paipu.defen[id]}점</td><td class="${+paipu.point[id] >= 0 ? "plus" : "minus"}">${+paipu.point[id] > 0 ? "+" : ""}${paipu.point[id]}</td></tr>`).join("");
+  const rows = order.map((id) => `<tr><td>${paipu.rank[id]}위</td><td>${id === 0 ? "<b>나</b>" : `AI ${id} <span class="muted">${opponents[id - 1] instanceof MiaiPlayer ? "Miai" : "kobalab"}</span>`}</td><td>${paipu.defen[id]}점</td><td class="${+paipu.point[id] >= 0 ? "plus" : "minus"}">${+paipu.point[id] > 0 ? "+" : ""}${paipu.point[id]}</td></tr>`).join("");
   dialog(`<h2>대국 종료</h2><table>${rows}</table>`, [["새 대국", newGame]]);
 }
 
 // ---------- 메뉴 ----------
-const LEN_HTML = () => `<div class="opts len">${[[1, "동풍전"], [2, "반장전"]].map(([v, n]) => `<label><input type="radio" name="games" value="${v}" ${settings.games === v ? "checked" : ""}> ${n}</label>`).join("")}<span class="muted">새 대국부터 적용</span></div>`;
-const bindLen = (d) => d.querySelectorAll("[name=games]").forEach((r) => { r.onchange = () => { settings.games = +r.value; saveSettings(); }; });
+const seg = (name, list, cur) => `<span class="seg">${list.map(([v, n]) => `<label><input type="radio" name="${name}" value="${v}" ${cur === v ? "checked" : ""}><span>${n}</span></label>`).join("")}</span>`;
+const LEN_HTML = () => `<div class="set"><b>길이</b>${seg("games", [[1, "동풍전"], [2, "반장전"]], settings.games)}<b>상대</b>${seg("miai", [3, 2, 1, 0].map((n) => [n, n === 3 ? "Miai 3" : n ? `Miai ${n}+K ${3 - n}` : "kobalab 3"]), settings.miai)}</div><div class="muted">길이와 상대는 새 대국부터 적용돼요. K는 kobalab AI예요. 추천은 언제나 Miai가 해요.</div>`;
+const PACE_HTML = () => `<div class="set"><b>상대 속도</b>${seg("pace", PACES, settings.pace)}</div>`;
+const bindLen = (d) => { for (const [k, f] of [["games"], ["miai"], ["pace", () => { if (game) setPace(game); }]]) d.querySelectorAll(`[name=${k}]`).forEach((r) => { r.onchange = () => { settings[k] = +r.value; saveSettings(); f && f(); }; }); };
 $("menuBtn").onclick = (e) => {
-  e.stopPropagation();
+  e.stopPropagation(); if (drill) return exitDrill();
   const d = dialog(`<h2>메뉴</h2>
     <div class="modes">${Object.entries(MODES).map(([k, [n, d]]) => `<label><input type="radio" name="mode" value="${k}" ${settings.mode === k ? "checked" : ""}><span><b>${n}</b><small>${d}</small></span></label>`).join("")}</div>
-    <div class="opts"><label><input type="checkbox" id="optFast" ${settings.speed === 1 ? "checked" : ""}> 상대 진행 빠르게</label><label><input type="checkbox" id="optProb" ${settings.prob ? "checked" : ""}> AI 선택 확률 보기</label></div>
+    ${PACE_HTML()}
+    <div class="opts"><label><input type="checkbox" id="optCut" ${settings.cut ? "checked" : ""}> 뽑아서 바로 버린 패 어둡게</label><label><input type="checkbox" id="optProb" ${settings.prob ? "checked" : ""}> AI 선택 확률 보기</label></div>
     ${LEN_HTML()}
-    <div class="muted">4인 ${gameRule && gameRule["場数"] === 2 ? "반장전" : "동풍전"} 진행 중 · 적도라 3장 · 상대 ${opponentKind === "miai" ? "Miai AI" : "kobalab AI"} 3명</div>
-    <div class="muted">${CREDIT}</div>`,
-    [["새 대국", newGame], ["디버그", showDebug], ["닫기", () => {}]]);
+    <div class="muted">지금: ${gameRule && gameRule["場数"] === 2 ? "반장전" : "동풍전"} · 상대 ${oppLabel} · 적도라 3장<br>${CREDIT}</div>`,
+    [["새 대국", newGame], ["판단 훈련", drillMenu], ["디버그", showDebug], ["닫기", () => {}]]);
   d.querySelectorAll("[name=mode]").forEach((r) => { r.onchange = () => setMode(r.value); });
-  bindLen(d); d.querySelector("#optProb").onchange = (ev) => { settings.prob = ev.target.checked; saveSettings(); render(); };
-  d.querySelector("#optFast").onchange = (ev) => { settings.speed = ev.target.checked ? 1 : 2; saveSettings(); if (game) game.speed = settings.speed; };
+  bindLen(d); for (const [id, k] of [["optProb", "prob"], ["optCut", "cut"]]) d.querySelector("#" + id).onchange = (ev) => { settings[k] = ev.target.checked; saveSettings(); render(); };
 };
+
+// ---------- 판단 장면 기록과 훈련 ----------
+let toastT = null;
+function toast(t) { const b = $("toast"); b.textContent = t; b.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => b.classList.remove("on"), 1500); }
+const modelSha = () => (engine && engine.status.info ? "riichi-4p-2612 " + engine.status.info.sha : null);
+// 지금 결정할 차례를 장면으로 만든다
+function sceneNow(h, src, hard) {
+  return makeScene({ tape, player: h, P: h.pending, a: h.coached, adv: h.advice, res: h.advice ? h.adviceRes : null, coach, prev: h.prevState, hard, games: gameRule["場数"], opp: oppLabel, model: modelSha(), src });
+}
+// 결정을 내릴 때마다: 어려운 장면이거나 저장을 눌렀으면 고른 행동까지 적어 남긴다. 실패해도 대국은 계속된다.
+function capture(h, r) {
+  try {
+    const P = h.pending; if (!P || live || P.lizhiAuto) return;
+    const hard = h.advice ? classify(coach, h, P, h.coached) : { kinds: [], why: [] }, keep = h.keep === P.id, had = h.hadKinds || (h.hadKinds = new Set());
+    if (!keep && !hard.kinds.some((k) => !had.has(k))) return; // 한 국에서 같은 유형은 처음 한 번만 자동으로 모은다
+    hard.kinds.forEach((k) => had.add(k));
+    const sc = keep ? h.kept : sceneNow(h, "auto", hard); if (!sc) return;
+    sc.chosen = readReply(r); if (keep && !sc.adv && h.advice) Object.assign(sc, { ...sceneNow(h, "saved", hard), id: sc.id, chosen: sc.chosen });
+    store.put(sc).then(() => store.trim()).catch((e) => logError({ seat: 0, error: "장면 저장 " + e }));
+  } catch (e) { logError({ seat: 0, error: "장면 기록 " + e.message }); }
+}
+$("saveBtn").onclick = (e) => {
+  e.stopPropagation();
+  if (drill) { const sc = drill.scene; if (sc.src === "saved") return toast("이미 저장한 장면이에요"); sc.src = "saved"; store.put(sc).then(() => toast("장면을 저장했어요"), () => toast("저장하지 못했어요")); return render(); }
+  const P = human && human.pending; if (!P) return toast("내가 고를 차례에 저장할 수 있어요");
+  if (human.keep === P.id) return toast("이미 저장한 장면이에요");
+  try { const sc = sceneNow(human, "saved", human.advice ? classify(coach, human, P, human.coached) : { kinds: [], why: [] }); human.keep = P.id; human.kept = sc; store.put(sc).then(() => toast("장면을 저장했어요"), () => toast("저장하지 못했어요")); } catch (err) { logError({ seat: 0, error: "장면 저장 " + err.message }); toast("저장하지 못했어요"); }
+  render();
+};
+let starter = null; // 처음부터 들어 있는 연습 장면 (AI끼리 둔 대국과 실제 사례)
+async function drillMenu() {
+  let mine = []; try { mine = await store.all(); } catch (e) { logError({ seat: 0, error: "장면 읽기 " + e }); }
+  if (!starter) starter = await fetch("scenes/starter.json?v=9").then((r) => (r.ok ? r.json() : [])).catch(() => []);
+  // 기본 장면은 풀어 본 기록만 이어받고 내용은 늘 앱에 들어 있는 것을 쓴다
+  for (const m of mine) if (m.src === "starter") { const s = starter.find((v) => v.id === m.id); if (s) s.tries = m.tries; }
+  mine = mine.filter((s) => s.src !== "starter");
+  const pool = [...mine, ...starter.filter((s) => !mine.some((m) => m.id === s.id))].filter((s) => s.adv), by = (k) => pool.filter((s) => s.kinds.includes(k)), diff = mine.filter((s) => s.adv && s.chosen && !sameAct(s.chosen, s.adv)), saved = mine.filter((s) => s.src === "saved");
+  const often = Object.keys(KINDS).map((k) => [k, diff.filter((s) => s.kinds.includes(k)).length]).sort((a, b) => b[1] - a[1])[0];
+  const items = [...Object.entries(KINDS).map(([k, [n, t]]) => [n, t, by(k)]), ["추천과 달랐던 장면", often[1] ? `가장 많은 주제: ${KINDS[often[0]][0]} ${often[1]}번` : "내 대국에서 모아요", diff], ["저장한 장면", "☆를 눌러 남긴 장면이에요", saved.filter((s) => s.adv)]];
+  const d = dialog(`<h2>판단 훈련</h2><div class="muted">추천을 보기 전에 먼저 골라요. 정답이 정해지지 않은 장면이라 맞고 틀림 대신 차이를 보여 줘요.</div><div class="kinds"></div><div class="muted">내 대국에서 모은 장면 ${mine.length}개 · 기본 장면 ${starter.length}개 · 이 기기에만 저장돼요</div>`,
+    [...(mine.length ? [["내 장면 내보내기", () => exportScenes(mine)]] : []), ["닫기", () => { if (!game) startScreen(); }]]);
+  for (const [n, t, list] of items) { const b = document.createElement("button"); b.innerHTML = `<b>${n} <i>${list.length}</i></b><small>${t}</small>`; b.disabled = !list.length; b.onclick = (e) => { e.stopPropagation(); $("overlay").classList.remove("on"); startDrill(list); }; d.querySelector(".kinds").append(b); }
+}
+// 파일로 내보낸다. 어디로 보낼지는 사용자가 고른다.
+async function exportScenes(list) {
+  const f = new File([JSON.stringify({ app: "riichi-trainer", exported: new Date().toISOString(), scenes: list }, null, 1)], `리치마작_장면_${new Date().toISOString().slice(0, 10)}.json`, { type: "application/json" });
+  try { if (navigator.canShare && navigator.canShare({ files: [f] }) && /iPhone|iPad|Android/.test(navigator.userAgent)) return await navigator.share({ files: [f] }); } catch (e) { if (e.name === "AbortError") return; }
+  const a = document.createElement("a"); a.href = URL.createObjectURL(f); a.download = f.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+function startDrill(list) {
+  if (!live) live = { human, coach, advisor, gameRule, lastDapai, queue: [], late: null };
+  const v = list.map((s) => [s.tries.length, Math.random(), s]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[2]); // 덜 풀어 본 장면부터
+  drill = { list: v, i: 0 }; loadScene();
+}
+function loadScene() {
+  if (drill.i >= drill.list.length) drill.i = 0;
+  const sc = drill.scene = drill.list[drill.i]; drill.done = null; clearUI();
+  gameRule = Majiang.rule({ "場数": sc.games }); coach = new Coach(Majiang); advisor = null; lastDapai = null;
+  human = new HumanC(); for (const m of sc.msgs) { human.action(m, () => {}); if (m.dapai) lastDapai = { l: m.dapai.l }; }
+  const P = human.pending; coach.state = sc.prev; human.advice = sc.adv; human.adviceRes = sc.res;
+  if (P && P.dapai && P.dapai.length) human.coached = coach.onAdvice(human, P.dapai, sc.adv, sc.res, gameRule, P.lizhi);
+  window.__human = human; render();
+}
+function drillAnswer(r) {
+  const c = readReply(r), sc = drill.scene; if (drill.done) return; drill.done = c;
+  sc.tries.push({ at: new Date().toISOString(), ...c }); store.put(sc).catch(() => {});
+  if (c.p) { human.selTile = c.p; human.mode = c.kind === "lizhi" ? "lizhi" : "normal"; } else human.sel = null;
+  clearUI(); render();
+  if (sc.kob === undefined) setTimeout(() => { try { sc.kob = kobalabPick(MajiangAI, sc.msgs); } catch { sc.kob = null; } store.put(sc).catch(() => {}); render(); }, 30); // 다른 AI의 의견은 고른 뒤에만 계산한다
+}
+function drillCard() {
+  const sc = drill.scene, P = human.pending, a = human.coached, k = sc.kinds[0];
+  if (!drill.done) return { title: k ? KINDS[k][0] : "다시 보는 장면", tone: "", head: a ? coach.card(a, null).head : "", l2: sc.kinds.includes("last") && a ? coach.standing(a) : "추천을 보기 전에 골라 보세요", l3: P.kind === "call" ? "버튼으로 골라요" : "한 번 누르면 선택, 한 번 더 누르면 결정" };
+  const you = actName(drill.done), same = sameAct(drill.done, sc.adv);
+  if (P.kind === "call" || !a) { const c = coach.callText(human, sc.adv, P); return { ...c, title: `추천 ${actName(sc.adv)}`, info: same ? "나와 같아요" : `내 선택 ${you}` }; }
+  const lz = human.mode === "lizhi" && drill.done.p === human.selTile;
+  if (!drill.done.p) return { ...coach.card(a, null), info: `내 선택 ${you}` };
+  return coach.card(a, human.sel ? human.selTile : drill.done.p, lz);
+}
+// 고른 뒤: 왜 어려운 장면인지, 다른 AI와 예전의 나는 무엇을 골랐는지
+function addWhy(c) {
+  if (!drill || !drill.done || !c) return c;
+  const sc = drill.scene, who = []; if (sc.chosen) who.push(`대국 때 ${actName(sc.chosen)}`); if (sc.kob) who.push(`kobalab ${actName(sc.kob)}`);
+  return { ...c, side: { ...(c.side || {}), whyHead: sc.why.length ? "이 장면이 어려운 까닭" : "다른 선택", why: [...sc.why.filter((w) => !((c.side && c.side.notes) || []).includes(w)).slice(0, 2), ...(sc.note ? [sc.note] : []), ...(who.length ? [who.join(" · ")] : [])] } };
+}
+function exitDrill() {
+  drill = null; clearUI(); const L = live; live = null;
+  if (!L.human) { human = null; coach = new Coach(Majiang); $("coach").className = ""; $("side").className = ""; return startScreen(); }
+  ({ human, coach, advisor, gameRule, lastDapai } = L); window.__human = human;
+  if (L.late) onAdvice(...L.late);
+  for (const [m, cb] of L.queue) human.action(m, cb); render();
+}
 
 // ---------- 대국 시작 ----------
 function newGame() {
@@ -413,23 +535,36 @@ function newGame() {
     kaiju() { render(); }, redraw() { render(); }, summary() {},
     update(msg) { if (msg.dapai) lastDapai = { l: msg.dapai.l }; if (msg.zimo || msg.gangzimo) human.advice = null; render(); },
   };
+  human.keep = 0;
   opponentKind = engine && engine.status.state === "ready" ? "miai" : "kobalab";
   if (opponentKind === "miai") engine.config({ eastOnly: settings.games === 1 }); // 모델에도 대국 길이를 알린다
   advisor = opponentKind === "miai" ? new Advisor(Majiang, engine, onAdvice, logError) : null;
   adviceBroken = false; fallbackLog.length = 0;
-  const Opp = opponentKind === "miai" ? MiaiPlayer : MajiangAI;
-  opponents = [new Opp(), new Opp(), new Opp()];
+  // 섞인 구성에서는 누가 어느 자리에 앉을지 대국마다 무작위로 정한다
+  const nm = opponentKind === "miai" ? settings.miai : 0, kinds = [0, 1, 2].map((i) => [Math.random(), i < nm]).sort((a, b) => a[0] - b[0]);
+  opponents = kinds.map(([, m]) => (m ? new MiaiPlayer() : new MajiangAI())); oppLabel = oppName(nm);
   const players = [human, ...opponents];
   game = new Majiang.Game(players, (paipu) => showEnd(paipu), rule);
   game._model.player = ["나", "AI 1", "AI 2", "AI 3"];
   game.view = { kaiju() {}, redraw() {}, update() {}, summary() {}, say: (name, l) => say(name, l) };
-  game.speed = settings.speed;
-  game.kaiju();
+  setPace(game); game.kaiju();
   window.__game = game; window.__human = human;
+}
+// 진행 속도: 뽑는 동안과 버린 뒤를 나눠 기다린다. 응답이 늦으면 엔진이 그 응답을 기다리므로 계산을 끊지 않는다.
+function setPace(g) {
+  const T = settings.pace; g.dwell = Math.max(1, T / 2);
+  if (g._call) return; g._call = g.call_players;
+  g.call_players = function (type, msg, timeout) {
+    if (timeout == null) {
+      const T = settings.pace, md = this._model, l = md.lunban, mine = md.player_id[l] === 0, p = l >= 0 && md.he[l] ? md.he[l]._pai.at(-1) || "" : "";
+      timeout = type === "zimo" || type === "gangzimo" ? (mine ? 0 : T * 0.3) : type === "dapai" ? (p.includes("*") ? Math.max(1000, T) : mine ? T * 0.3 : T * 0.7) : type === "fulou" || type === "gang" ? Math.max(600, T * 0.6) : Math.min(600, T);
+    }
+    return this._call(type, msg, timeout);
+  };
 }
 // ---------- Miai ----------
 const CREDIT = `AI·추천: <a href="https://riichi.miai.moe/" target="_blank" rel="noopener">Miai Mahjong by nanomena</a> (Miai Model License 1.0) · 엔진 Mikiri(MIT) · <a href="miai/LICENSES.txt" target="_blank">라이선스</a>`;
-let engine = null, advisor = null, opponentKind = "kobalab", opponents = [], adviceBroken = false, lastAdvice = null;
+let engine = null, advisor = null, oppLabel = "kobalab 3명", opponentKind = "kobalab", opponents = [], adviceBroken = false, lastAdvice = null;
 const coachMs = [];
 const fallbackLog = []; window.__fb = fallbackLog;
 const MiaiPlayer = makeMiaiPlayer(Majiang, MajiangAI, { feed: (seat, ev) => engine.feed(seat, ev) }, (e) => { fallbackLog.push(e); render(); });
@@ -437,6 +572,7 @@ function logError(e) { fallbackLog.push(e); }
 const advTrace = []; window.__advTrace = advTrace;
 function onAdvice(seq, adv, res) {
   advTrace.push({ seq, cur: advisor && advisor.seq, pid: human && human.pending && human.pending.id, apid: advisor && advisor.pendingId, kind: adv && adv.kind, reply: res && res.reply && res.reply.type }); if (advTrace.length > 60) advTrace.shift();
+  if (live && live.advisor && seq === live.advisor.seq) { live.late = [seq, adv, res]; return; } // 훈련 중에 도착한 추천은 돌아가서 쓴다
   if (!human || !advisor || seq !== advisor.seq) return; // 지난 차례의 추천은 버린다
   if (adv === null) { adviceBroken = true; human.advice = null; render(); return; }
   adviceBroken = false;
@@ -451,7 +587,7 @@ function onAdvice(seq, adv, res) {
   lastAdvice = { adv, res, at: Date.now() }; render();
 }
 function statusText() {
-  if (!engine) return null;
+  if (!engine || drill) return drill ? { text: drill.scene.src === "starter" ? "기본 장면" : "내 대국 장면" } : null;
   const s = engine.status;
   if (s.state === "loading") return { text: s.stage === "download" ? `Miai 모델 받는 중 ${s.pct}%` : "Miai 준비 중" };
   if (opponentKind !== "miai") return { text: s.state === "failed" ? "Miai 사용 불가 · 상대 kobalab AI · 추천 없음" : "상대 kobalab AI · 추천 없음 (새 대국부터 Miai)", warn: s.state === "failed" };
@@ -459,6 +595,7 @@ function statusText() {
   const parts = [];
   if (fb) parts.push(`상대 판단 ${fb}회 kobalab 대체`);
   if (adviceBroken) parts.push("추천 오류로 표시 중단");
+  if (settings.miai !== 3 || oppLabel !== "Miai 3명") parts.push("상대 " + oppLabel);
   if (settings.mode !== "learn") parts.push(MODES[settings.mode][0] + " 모드");
   return parts.length ? { text: "Miai · " + parts.join(" · "), warn: fb > 0 || adviceBroken } : { text: "Miai" };
 }
@@ -490,11 +627,11 @@ function loadView() {
   return { msg: (down ? `Miai 모델 받는 중 ${s.pct}% · 처음 한 번 약 41MB` : "거의 다 됐어요 · Miai 준비 중") + (slow ? " · 평소보다 오래 걸려요" : ""), pct: down ? s.pct * 0.9 : 95, alt: slow };
 }
 function startScreen() {
-  const d = dialog(`<h2>리치마작 연습</h2><div class="muted">4인 · 적도라 · 상대 Miai AI 3명<br>패를 한 번 누르면 선택, 한 번 더 누르면 버립니다.</div>${LEN_HTML()}
+  const d = dialog(`<h2>리치마작 연습</h2><div class="muted">4인 · 적도라 · 추천 Miai<br>패를 한 번 누르면 선택, 한 번 더 누르면 버립니다.</div>${PACE_HTML()}${LEN_HTML()}
     <div id="loadBar"><i></i></div><div id="loadMsg"></div><div class="muted">${CREDIT}</div>`,
-    [["다시 시도", () => location.reload()], ["추천 없이 시작", newGame], ["대국 시작", newGame]]);
+    [["판단 훈련", drillMenu], ["다시 시도", () => location.reload()], ["추천 없이 시작", newGame], ["대국 시작", newGame]]);
   bindLen(d);
-  const [retry, alt, go] = d.querySelectorAll(".btns button"); retry.id = "retryBtn"; alt.id = "altBtn"; go.id = "startBtn"; retry.className = alt.className = "sub";
+  const [dr, retry, alt, go] = d.querySelectorAll(".btns button"); dr.id = "drillBtn"; dr.className = "sub"; retry.id = "retryBtn"; alt.id = "altBtn"; go.id = "startBtn"; retry.className = alt.className = "sub";
   updateStart();
 }
 function updateStart() {

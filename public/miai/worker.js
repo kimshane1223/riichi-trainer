@@ -1,6 +1,6 @@
 // Miai Worker: 모델 1개 + 좌석별 세션 4개. 사용자 추천 좌석을 먼저 처리하고, 좌석별 이벤트 순서는 지킨다.
 import { createMikiriOfficial } from "./mikiri-official.js";
-import { SessionPool } from "./pool.js?v=8";
+import { SessionPool } from "./pool.js?v=9";
 
 const MODEL_URL = new URL("model-4p-2612.safetensors.gz", import.meta.url).href;
 const MODEL_KEY = "miai-model-4p-2612-v1";
