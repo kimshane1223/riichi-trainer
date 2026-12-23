@@ -1,5 +1,5 @@
 // 실제 대국(Miai 4명)에서 나온 모든 추천·선택 문장을 화면 코드와 별개의 방식으로 다시 계산해 대조한다.
-// 사용: deno run --allow-read --deny-net tools/coach_selfplay.mjs <판수> <모델경로>
+// 사용: deno run --allow-read --allow-write --deny-net tools/coach_selfplay.mjs <판수> <모델경로> [문장 저장 경로]
 globalThis.window = globalThis;
 const P = new URL("..", import.meta.url).pathname;
 (0, eval)(await Deno.readTextFile(P + "public/vendor/majiang.js"));
@@ -14,7 +14,7 @@ const engine = { feed: (seat, ev, o = {}) => Promise.resolve().then(() => { cons
 const Miai = makeMiaiPlayer(Majiang, MajiangAI, engine, (e) => errors.push(e.error));
 const b5 = (p) => p[0] + (p[1] === "0" ? "5" : p[1]);
 const T34 = [..."mps"].flatMap((s) => [..."123456789"].map((n) => s + n)).concat([..."1234567"].map((n) => "z" + n));
-const texts = {}, states = {}, ex = {}; let checked = 0, decisions = 0, longest = "", noText = 0;
+const texts = {}, states = {}, ex = {}; let checked = 0, decisions = 0, marks = 0, shapes = 0, noText = 0; const all = new Set(), heads = new Set(), tones = {};
 class Base extends Majiang.Player { action_kaiju() {} action_qipai() {} action_zimo() {} action_dapai() {} action_fulou() {} action_gang() {} action_hule() {} action_pingju() {} action_jieju() {} }
 class Me extends withCtxCapture(Base) {
   constructor() { super(); this.coach = new Coach(Majiang); this.log = []; this.adv = new Advisor(Majiang, engine, (seq, a, res) => { this.last = { seq, a, res }; }, (e) => errors.push(e.error)); }
@@ -30,6 +30,9 @@ class Me extends withCtxCapture(Base) {
       cb(a.kind === "dapai" ? { dapai: a.tsumogiri ? a.p + "_" : a.p } : a.kind === "lizhi" ? { dapai: (a.tsumogiri ? a.p + "_" : a.p) + "*" } : a.kind === "hule" ? { hule: "-" } : a.kind === "pingju" ? { daopai: "-" } : a.kind === "gang" ? { gang: a.m } : a.kind === "none" ? undefined : { fulou: a.m });
     }; wait();
   }
+  dirs(tx) { const m = tx.match(/((?:왼쪽|맞은편|오른쪽)·(?:왼쪽|맞은편|오른쪽)|(?:왼쪽|맞은편|오른쪽)(?= 상대))/); return m ? m[1].split("·").map((d) => (this._menfeng + { 오른쪽: 1, 맞은편: 2, 왼쪽: 3 }[d]) % 4) : tx.includes("세 상대") ? [1, 2, 3].map((d) => (this._menfeng + d) % 4) : []; }
+  has(p) { return this.tilesNow().filter((q) => q === p).length; }
+  tilesNow() { let s = "", o = []; for (const c of this.shoupai.toString().split(",")[0]) { if (/[mpsz]/.test(c)) s = c; else if (/\d/.test(c)) o.push(b5(s + c)); } return o; }
   // 현물 여부를 버림 기록에서 따로 계산
   safe(l, p) { const i = this.log.findIndex((d) => d.l === l && d.p.includes("*")); return this.log.some((d, j) => b5(d.p) === b5(p) && (d.l === l || (i >= 0 && j > i))); }
   count(p) { const sp = this.shoupai.clone().dapai(p), x = U.xiangting(sp), md = this._model, all = []; // 유효패를 문자열 손패로 다시 세기
@@ -37,30 +40,51 @@ class Me extends withCtxCapture(Base) {
     let s = ""; for (const c of this.shoupai.toString().split(",")[0]) { if (/[mpsz]/.test(c)) s = c; else if (/\d/.test(c)) all.push(b5(s + c)); }
     let n = 0; for (const t of T34) { const left = 4 - all.filter((q) => q === t).length; if (left <= 0) continue; const c = sp.clone().zimo(t); if (U.xiangting(c) < x) n += left; } return { x, n }; }
   check(ctx, adv, res) {
-    if (ctx.kind === "dapai" || ctx.kind === "gang") { const c = this.coach.callText(this, adv, ctx.o); this.tally(c.text, { call: 1 }); return; }
+    if (ctx.kind === "dapai" || ctx.kind === "gang") { const c = this.coach.callText(this, adv, ctx.o); this.tally(c, { call: 1 }); return; }
     if (!ctx.o.dapai || !ctx.o.dapai.length || this.shoupai.lizhi) return;
     decisions++; const t0 = performance.now(), a = this.coach.onAdvice(this, ctx.o.dapai, adv, res, rule); const card = this.coach.card(a, null); ms.push(performance.now() - t0);
-    states[card.label || "(없음)"] = (states[card.label || "(없음)"] || 0) + 1; if (!res.danger) bad.push("예측 없음");
+    states[card.info || "(없음)"] = (states[card.info || "(없음)"] || 0) + 1; if (!res.danger) bad.push("예측 없음");
     const md = this._model, rl = [0, 1, 2, 3].filter((l) => l !== this._menfeng && md.shoupai[l].lizhi), R = a.rec && this.count(a.rec.p);
     const show = (sel, lz) => {
-      const c = this.coach.card(a, sel, lz), p = sel || (a.rec && a.rec.p), tx = c.text; this.tally(tx, { hand: this.shoupai.toString(), rec: adv.p, sel, label: c.label, risk: c.risk }); if (!p) return;
-      checked++; const F = this.count(p), fail = (w) => bad.push(`${w}: "${tx}" ${this.shoupai} 추천${adv.p} 선택${sel} ${JSON.stringify(F)} ${JSON.stringify(R)}`);
+      const c = this.coach.card(a, sel, lz), p = sel || (a.rec && a.rec.p), tx = c.l2 + " / " + c.l3; this.tally(c, {}); tones[c.tone] = (tones[c.tone] || 0) + 1; if (!p) return;
+      checked++; const F = this.count(p), fail = (w) => bad.push(`${w}: [${c.title}] "${tx}" ${this.shoupai} 추천${adv.p} 선택${sel} ${JSON.stringify(F)} ${JSON.stringify(R)}`);
+      const thr = [...rl, ...a.open], safeAll = thr.length > 0 && thr.every((l) => this.safe(l, p)), hand = this.tilesNow();
       if (c.head !== (F.x <= 0 ? "텐파이" : F.x + "샹텐")) fail("샹텐");
-      const all = rl.length > 0 && rl.every((l) => this.safe(l, p));
-      if (/현물/.test(tx)) { const neg = /아니에요|아니/.test(tx); if (neg === all) fail("현물"); }
-      if (c.risk === "안전" && !all) fail("안전 표시");
-      let m; if (m = tx.match(/(\d+)장 적어요/)) { if (R.n - F.n !== +m[1] || R.x !== F.x) fail("적음"); } if (m = tx.match(/(\d+)장 더 많/)) { if (F.n - R.n !== +m[1] || R.x !== F.x) fail("많음"); }
-      if (/샹텐·.*같아요/.test(tx) && (R.n !== F.n || R.x !== F.x)) fail("같음"); if (/깨져요|안 돼요/.test(tx) && !(R.x === 0 && F.x > 0)) fail("텐파이 이탈"); if ((m = tx.match(/(\d)샹텐으로 멀어/)) && !(F.x === +m[1] && F.x > R.x)) fail("멀어짐");
-      if ((m = tx.match(/(\d+)장( 대기| ·)/)) && F.x === 0 && F.n !== +m[1]) fail("대기 장수"); if ((m = tx.match(/유효패가 가장 많아요 \((\d+)장/)) && F.n !== +m[1]) fail("최대 유효패");
-      if (/(텐파이를|1샹텐을) 지키/.test(tx) && F.x !== a.minX) fail("유지");
-      if (c.label === "수비 우선" && !rl.length && !a.open.length) fail("위협 없는 수비");
+      if ((c.risk === "현물") !== safeAll) fail("현물 표시");
+      if (!thr.length && c.info) fail("위협 없는 공수 상태"); if (c.info === "수비 우선" && !rl.length && !a.open.length) fail("위협 없는 수비");
+      for (const s of [c.l2, c.l3]) { // 현물 문장: 이름 붙은 상대마다 따로 확인
+        const ls = this.dirs(s); if (/현물/.test(s) && ls.length) { const neg = /아니에요/.test(s), t = /현물은 /.test(s) ? adv.p : p; for (const l of ls) if (this.safe(l, t) === neg) fail("현물"); }
+        if (/이미 버린/.test(s) && !this.log.some((d) => d.l === ls[0] && b5(d.p) === b5(p))) fail("이미 버린"); if (/통과된/.test(s)) { const l = (this._menfeng + { 오른쪽: 1, 맞은편: 2, 왼쪽: 3 }[s.split(" ")[0]]) % 4; if (!this.safe(l, p) || !md.shoupai[l].lizhi || this.log.some((d) => d.l === l && b5(d.p) === b5(p))) fail("통과"); }
+      }
+      if (c.river && c.link) fail("강조 중복");
+      for (const m of c.river || []) { const q = md.he[m.l]._pai[m.i]; if (!q || b5(q) !== b5(adv.p) && b5(q) !== b5(p)) fail("버림패 위치 " + q); marks++; }
+      for (const q of c.link || []) if (hand.filter((v) => v === q).length < 1) fail("연결패");
+      let m; const cmp = !!c.compare;
+      if (m = c.l2.match(/(\d)·(\d)(?:·(\d))?([만통삭]) (묶음|양면)이 깨져요/)) { const s = "mps"["만통삭".indexOf(m[4])], ns = [m[1], m[2], m[3]].filter(Boolean); if (!ns.every((n) => hand.includes(s + n)) || !ns.includes(b5(p)[1]) || F.x <= R.x) fail("묶음 깨짐"); shapes++; }
+      if (/세 장 묶음이 깨져요/.test(tx) && hand.filter((v) => v === b5(p)).length < 3) fail("세 장"); if (/두 장 짝이 깨져요/.test(tx) && hand.filter((v) => v === b5(p)).length !== 2) fail("짝");
+      if (c.pics) { const [h, w] = c.pics, sp = this.shoupai.clone().dapai(p); shapes++; if (!h.every((q) => hand.includes(q))) fail("양면 손패"); for (const q of w) if (U.xiangting(sp.clone().zimo(q)) !== F.x - 1) fail("양면 대기"); }
+      if (m = tx.match(/(\d+)장 적어요/)) { if (R.n - F.n !== +m[1] || R.x !== F.x) fail("적음"); } if (m = tx.match(/(\d+)장 더 많/)) { if (F.n - R.n !== +m[1] || R.x !== F.x) fail("많음"); }
+      if (/샹텐·.*같아요/.test(tx) && (R.n !== F.n || R.x !== F.x)) fail("같음"); if (/텐파이가 (깨져요|안 돼요)/.test(tx) && !(R.x === 0 && F.x > 0)) fail("텐파이 이탈");
+      if ((m = tx.match(/(\d)샹텐으로 (한|두|세|네) 단계 멀어/)) && !(F.x === +m[1] && F.x - R.x === " 한두세네".indexOf(m[2]))) fail("멀어짐");
+      if ((m = c.l2.match(/(\d+)장 대기/)) && !(F.x === 0 && F.n === +m[1])) fail("대기 장수"); if ((m = tx.match(/유효패가 (\d+)장으로 가장/)) && !(F.n === +m[1] && Object.keys(a.cand).every((q) => { const v = this.count(q); return v.x !== F.x || v.n <= F.n; }))) fail("최대 유효패");
+      if ((m = tx.match(/텐파이까지 (한|두|세|네|다섯) 단계/)) && F.x !== ["", "한", "두", "세", "네", "다섯"].indexOf(m[1])) fail("단계");
+      if (/(텐파이를|1샹텐을) 지/.test(tx) && F.x !== a.minX) fail("유지");
+      const rest = hand.slice(); rest.splice(rest.indexOf(b5(p)), 1); const mel = this.shoupai._fulou.flatMap((f) => f.match(/\d/g).map((n) => b5(f[0] + n)));
+      if (/이어지는 패가 없|한 장뿐인/.test(tx) && rest.some((q) => q[0] === p[0] && (p[0] === "z" ? q === p : Math.abs(q[1] - b5(p)[1]) <= 2))) fail("외톨이");
+      if (/2~8/.test(tx) && [...rest, ...mel].some((q) => q[0] === "z" || /[19]/.test(q[1]))) fail("탕야오"); if ((m = tx.match(/(.)과 자패가 (\d+)장/)) && [...rest, ...mel].filter((q) => q[0] === "z" || "만통삭"["mps".indexOf(q[0])] === m[1]).length !== +m[2]) fail("혼일색");
+      const dn = (q) => md.shan.baopai.filter((b) => { b = b5(b); const n = +b[1]; return b5(q) === b[0] + (b[0] === "z" ? [0, 2, 3, 4, 1, 6, 7, 5][n] : n % 9 + 1); }).length + (q[1] === "0" ? 1 : 0);
+      if (/도라[를도] 버리게/.test(tx) && !(dn(p) > dn(adv.p))) fail("도라 버림"); if (/도라를 버리지 않고/.test(tx) && dn(p)) fail("도라 유지"); if (/대신 도라를 지켜요/.test(tx) && !(dn(p) < dn(adv.p))) fail("도라 지킴");
+      if (/방총 위험[이도] 더? ?높/.test(tx) && !(a.cand[p].risk > a.rec.risk)) fail("위험 비교");
+      if (!cmp && c.tone !== "rec") fail("추천 색"); if (c.tone === "bad" && !(thr.length && a.cand[p].risk >= COACH.riskHigh)) fail("빨강 근거"); if (c.tone === "warn" && /대신|더 많|더 가까/.test(tx)) fail("노랑인데 장점 있음");
+      if (c.tone === "warn" && R.x === F.x && R.n <= F.n && dn(p) <= dn(adv.p) && !(a.cand[p].risk > a.rec.risk) && a.rec.safeFor.every((l) => this.safe(l, p))) fail("노랑 근거 없음");
     };
     show(null, adv.kind === "lizhi"); for (const p of Object.keys(a.cand)) show(p, false);
   }
-  tally(tx, e) { const k = tx.replace(/\d+장/g, "N장").replace(/[\d·]+[만통삭]( [동남서북백발중·]+)?/g, "X"); texts[k] = (texts[k] || 0) + 1; if (!tx) noText++; if (!ex[k]) ex[k] = tx; if (tx.length > longest.length) longest = tx; }
+  tally(c, e) { for (const [w, tx] of [["1", c.title], ["2", c.l2], ["3", c.l3]]) { if (!tx) { if (w !== "3") noText++; continue; } all.add(w + "|" + tx + (c.pics && w === "2" ? "|pics" : "")); const k = w + " " + tx.replace(/\d+장/g, "N장").replace(/[\d·]+[만통삭]( [동남서북백발중·]+)?/g, "X"); texts[k] = (texts[k] || 0) + 1; if (!ex[k]) ex[k] = w + " " + tx; } heads.add([c.title, c.info, c.info && (c.river || /리치/.test(c.title)) ? "" : c.head, c.risk].join("|")); }
 }
 for (let g = 0; g < N; g++) await new Promise((done) => { const game = new Majiang.Game([new Me(), new Miai(), new Miai(), new Miai()], (pp) => { console.log(`판 ${g + 1} 국 ${pp.log.length} 점수 ${pp.defen.join("/")}`); done(); }, rule); game.speed = 0; game.kaiju(); });
 const avg = (v) => +(v.reduce((a, b) => a + b, 0) / Math.max(1, v.length)).toFixed(1);
-console.log(JSON.stringify({ decisions, checked, mismatches: bad.length, sample: bad.slice(0, 5), errors, noText, longest, coachMs: avg(ms), coachMsMax: +Math.max(...ms).toFixed(1), inferOff: avg(cost.off), inferOn: avg(cost.on), states }, null, 1));
+console.log(JSON.stringify({ decisions, checked, mismatches: bad.length, sample: bad.slice(0, 5), errors, noText, marks, shapes, tones, coachMs: avg(ms), coachMsMax: +Math.max(...ms).toFixed(1), inferOff: avg(cost.off), inferOn: avg(cost.on), states }, null, 1));
 for (const [k, n] of Object.entries(texts).sort((a, b) => b[1] - a[1])) console.log(String(n).padStart(6), ex[k]);
+if (Deno.args[2]) await Deno.writeTextFile(Deno.args[2], JSON.stringify({ lines: [...all], heads: [...heads] }));
 if (bad.length) Deno.exit(1);
