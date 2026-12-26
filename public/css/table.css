@@ -79,6 +79,7 @@ html, body { margin: 0; height: 100%; background: #0a1424; overflow: hidden; fon
 /* 버튼 */
 #buttons { position: absolute; right: 12px; bottom: 102px; display: flex; gap: 8px; }
 #buttons button, #chooser button, .dlg button { font: 700 17px/1 -apple-system, sans-serif; min-width: 72px; height: 44px; padding: 0 14px; border-radius: 22px; border: 0; color: #fff; background: #2868d8; box-shadow: 0 3px 0 rgba(0,0,0,.3); }
+#buttons button.sel { outline: 3px solid #fff; outline-offset: 2px; }
 #buttons button.skip { background: #4a5d7a; }
 #buttons button.hule { background: #cc3a31; }
 #buttons button.lizhi { background: #a85806; }

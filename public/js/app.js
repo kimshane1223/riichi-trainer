@@ -1,10 +1,10 @@
 // 리치마작 연습 — 8단계: kobalab 엔진 + 2D 마작탁 + 사람 1명 / AI 3명(구성 선택) + Miai 추천 + 교육형 코칭 + 판단 훈련
-import { WIND, SAY, yaku, pingju, limitName } from "./ko.js?v=10";
-import { createEngine } from "../miai/client.js?v=10";
-import { makeMiaiPlayer, Advisor, withCtxCapture } from "./players.js?v=10";
-import { Coach, tileName, base } from "./coach.js?v=10";
-import { KINDS, Tape, Store, classify, makeScene, readReply, actName, sameAct, kobalabPick, APP_V } from "./scenes.js?v=10";
-import { parseMeld, m2k } from "./mjai.js?v=10";
+import { WIND, SAY, yaku, pingju, limitName } from "./ko.js?v=11";
+import { createEngine } from "../miai/client.js?v=11";
+import { makeMiaiPlayer, Advisor, withCtxCapture } from "./players.js?v=11";
+import { Coach, tileName, base } from "./coach.js?v=11";
+import { KINDS, Tape, Store, classify, makeScene, readReply, actName, sameAct, kobalabPick, APP_V } from "./scenes.js?v=11";
+import { parseMeld, m2k } from "./mjai.js?v=11";
 
 const $ = (id) => document.getElementById(id);
 const stage = $("stage");
@@ -109,7 +109,7 @@ const place = (node, [x, y, r]) => { node.classList.add("seat"); node.style.tran
 // ---------- 사람 플레이어 ----------
 class Human extends Majiang.Player {
   constructor() { super(); this.pending = null; this.sel = null; this.mode = "normal"; }
-  reply(r) { if (drill) return drillAnswer(r); capture(this, r); noteAfter(this, r); const cb = this.pending?.cb; this.pending = null; this.sel = null; this.mode = "normal"; clearUI(); if (cb) cb(r); render(); }
+  reply(r) { if (drill) return drillAnswer(r); capture(this, r); noteAfter(this, r); const cb = this.pending?.cb; this.pending = null; this.sel = null; this.selCall = null; this.mode = "normal"; clearUI(); if (cb) cb(r); render(); }
   action(msg, callback) {
     if (live && live.human === this) { live.queue.push([msg, callback]); return; } // 판단 훈련 중에는 대국을 멈춰 둔다
     if (!drill) tape.add(msg);
@@ -122,7 +122,7 @@ class Human extends Majiang.Player {
       advTrace.push({ obs: advisor.seq, msg: Object.keys(msg)[0], pid }); if (advTrace.length > 60) advTrace.shift();
     }
   }
-  wait(kind, data) { this.pending = { kind, cb: this._callback, id: ++pendingSeq, ...data }; this.note = ""; this.peek = null; render(); }
+  wait(kind, data) { this.pending = { kind, cb: this._callback, id: ++pendingSeq, ...data }; this.note = ""; this.peek = null; this.selCall = null; render(); }
   action_kaiju() { this._callback(); }
   action_qipai() { this._callback(); }
   action_zimo(zimo, gangzimo) {
@@ -170,7 +170,7 @@ let drill = null, live = null; // 판단 훈련 상태, 그동안 멈춰 둔 대
 const tape = new Tape(), store = new Store();
 // 도움 방식: learn(바로 보기) / train(고른 뒤 보기) / real(숨김). 예전에 추천을 꺼 둔 설정은 실전 모드로 이어받는다.
 if (!["learn", "train", "real"].includes(settings.mode)) settings.mode = settings.advice === false ? "real" : "learn";
-const MODES = { learn: ["학습", "추천과 해설을 바로 보여 줘요"], train: ["훈련", "패를 고르면 추천을 보여 줘요"], real: ["실전", "추천과 해설을 숨겨요"] };
+const MODES = { learn: ["학습", "추천과 해설을 바로 보여 줘요"], train: ["훈련", "패나 버튼을 고르면 추천을 보여 줘요"], real: ["실전", "추천과 해설을 숨겨요"] };
 // 지금 추천을 보여도 되는지
 const showAdv = () => drill ? !!drill.done : settings.mode === "learn" || (settings.mode === "train" && !!human && !!human.pending && human.revealed === human.pending.id);
 if (settings.games !== 2) settings.games = 1; // 1 동풍전(기본), 2 반장전. 다음 대국부터 적용
@@ -302,9 +302,13 @@ function buttonSpec() {
     if (P.peng.length) add("퐁", "", one(P.peng, (m) => ({ fulou: m })), "pon");
     if (P.chi.length) add("치", "", one(P.chi, (m) => ({ fulou: m })), "chi");
     add("스킵", "skip", () => human.reply(P.pass), "none");
+    // 훈련에서는 패와 똑같이 한 번 누르면 고르고 추천을 보여 주며, 한 번 더 누르면 결정한다. 론은 바로 한다.
+    if (askFirst()) for (const b of out) if (b[3] !== "hule") { const act = b[2], key = b[3]; b[2] = () => (human.selCall === key ? act() : pickCall(key)); }
   }
   return out;
 }
+const askFirst = () => !drill && settings.mode === "train" && !!advisor && !adviceBroken;
+function pickCall(key) { human.selCall = key; human.revealed = human.pending.id; pick = null; $("chooser").replaceChildren(); render(); }
 // 같은 차례에는 버튼을 다시 만들지 않는다. 추천이 도착하면 표시만 바꾼다.
 function drawButtons() {
   const P = human.pending, bx = $("buttons"), done = !!(drill && drill.done); btnSpec = buttonSpec();
@@ -313,8 +317,8 @@ function drawButtons() {
   if (sig !== btnSig || bx.children.length !== btnSpec.length) { bx.replaceChildren(...btnSpec.map(() => { const b = document.createElement("button"); b.append(document.createElement("span")); return b; })); btnSig = sig; }
   const a = showAdv() && human.advice;
   btnSpec.forEach(([label, cls, fn, key], i) => {
-    const b = bx.children[i]; setText(b.firstChild, label); b.className = cls; b.onclick = (e) => { e.stopPropagation(); fn(); };
-    recommend(b, a && key && a.kind === key);
+    const b = bx.children[i], sel = !!key && P && P.kind === "call" && human.selCall === key; setText(b.firstChild, label); b.className = cls + (sel ? " sel" : ""); b.onclick = (e) => { e.stopPropagation(); fn(); };
+    recommend(b, a && key && a.kind === key, sel);
   });
   if (pick) pick.list.forEach((m, i) => { const o = $("chooser").children[i]; if (o) recommend(o, a && a.m === m); });
 }
@@ -335,11 +339,20 @@ function coachCard() {
   const P = human.pending;
   if (!P) { const w = human._model.shoupai[human._menfeng] ? coach.waiting(human, gameRule) : null; return human.note ? { title: "지난 선택", tone: "even", l2: human.note, l3: "" } : w; }
   if (P.lizhiAuto) return coach.waiting(human, gameRule);
-  if (!human.advice) return null;
-  if (P.kind === "call") return showAdv() ? coach.callText(human, human.advice, P) : null;
+  if (!human.advice) return P.kind === "call" && askFirst() ? callCard(P) : null;
+  if (P.kind === "call") return callCard(P);
   const a = human.coached; if (!a) return null;
   if (!showAdv()) return { title: "먼저 골라 보세요", tone: "", head: coach.card(a, null).head, l2: "패를 누르면 추천과 비교해 줘요", l3: "" };
   return { ...coach.card(a, human.sel ? human.selTile : null, human.mode === "lizhi"), flash: a.changed ? P.id : 0 };
+}
+// 퐁·치를 물을 때의 해설. 훈련에서는 고르기 전에는 안내만, 고른 뒤에는 추천과 내 선택을 함께 보여 준다.
+function callCard(P) {
+  if (!askFirst()) return showAdv() ? coach.callText(human, human.advice, P) : null;
+  const card = (title, l2, l3) => ({ title, tone: "", info: "", head: "", risk: "", l2, l3 });
+  if (!human.selCall) return card("먼저 골라 보세요", "버튼을 누르면 추천을 보여 줘요", "한 번 더 누르면 결정");
+  if (!human.advice) return card("추천 계산 중", "잠시만 기다려 주세요", "같은 버튼을 다시 누르면 바로 결정");
+  const c = coach.callText(human, human.advice, P), mine = ADV_NAME[human.selCall];
+  return { ...c, info: human.selCall === human.advice.kind ? "나와 같아요" : `내 선택 ${mine}` };
 }
 // Miai가 합법 행동 가운데 그 행동을 고를 확률(정책 출력). 승률·정답률이 아니다. 설정에서 켠 경우에만, 추천을 보여도 될 때만 넣는다.
 const ACT = { hora: "화료", pon: "퐁", chi: "치", daiminkan: "깡", ankan: "깡", kakan: "깡", none: "넘기기", ryukyoku: "유국" };
@@ -390,7 +403,7 @@ function drawMode() {
   b.hidden = !advisor; b.className = settings.mode; modeText(b, MODES[settings.mode][0], MODE_TAG[settings.mode]); }
 function modeText(b, t, sub) { if (!b.firstChild) b.append(document.createElement("b"), document.createElement("small")); setText(b.firstChild, t); setText(b.lastChild, sub); }
 $("modeBtn").onclick = (e) => { e.stopPropagation(); if (drill) return; setMode(MODE_KEYS[(MODE_KEYS.indexOf(settings.mode) + 1) % 3]); };
-stage.addEventListener("click", () => { if (human && (human.sel || human.peek)) { human.sel = human.peek = null; render(); } });
+stage.addEventListener("click", () => { if (human && (human.sel || human.peek || human.selCall)) { human.sel = human.peek = human.selCall = null; render(); } });
 
 // ---------- 발성 ----------
 const SAY_POS = [[500, 330], [700, 210], [500, 90], [300, 210]];
@@ -487,7 +500,7 @@ $("saveBtn").onclick = (e) => {
 let starter = null; // 처음부터 들어 있는 연습 장면 (AI끼리 둔 대국과 실제 사례)
 async function drillMenu() {
   let mine = []; try { mine = await store.all(); } catch (e) { logError({ seat: 0, error: "장면 읽기 " + e }); }
-  if (!starter) starter = await fetch("scenes/starter.json?v=10").then((r) => (r.ok ? r.json() : [])).catch(() => []);
+  if (!starter) starter = await fetch("scenes/starter.json?v=11").then((r) => (r.ok ? r.json() : [])).catch(() => []);
   // 기본 장면은 풀어 본 기록만 이어받고 내용은 늘 앱에 들어 있는 것을 쓴다
   for (const m of mine) if (m.src === "starter") { const s = starter.find((v) => v.id === m.id); if (s) s.tries = m.tries; }
   mine = mine.filter((s) => s.src !== "starter");
