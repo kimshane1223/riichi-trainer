@@ -13,13 +13,17 @@ const REL_NAME = ["나", "하가", "대면", "상가"];
 // ---------- 화면 맞춤 ----------
 function fit() {
   const f = $("frame"), cs = getComputedStyle(f);
-  const w = f.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
-  const h = f.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+  const usableW = f.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  const usableH = f.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+  // A Safari tab cannot reliably lock physical screen orientation. Rotate only the game board.
+  const sideways = matchMedia("(orientation: portrait) and (max-width: 700px)").matches;
+  const w = sideways ? usableH : usableW;
+  const h = sideways ? usableW : usableH;
   if (!(w > 0 && h > 0)) return;
   // 화면이 세로로 남으면 그만큼 무대를 늘린다. 손패와 카드는 아래에 붙어 있어 버림패와의 간격이 넓어진다.
   const H = Math.round(Math.min(520, Math.max(470, (1000 * h) / w)));
   stage.style.height = H + "px"; stage.classList.toggle("tall", H >= 484);
-  stage.style.transform = `scale(${Math.min(w / 1000, h / H)})`;
+  stage.style.transform = `${sideways ? "rotate(90deg) " : ""}scale(${Math.min(w / 1000, h / H)})`;
 }
 addEventListener("resize", fit); addEventListener("orientationchange", () => setTimeout(fit, 200)); fit();
 if (window.ResizeObserver) new ResizeObserver(fit).observe($("frame"));
