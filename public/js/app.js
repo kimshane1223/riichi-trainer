@@ -5,6 +5,7 @@ import { makeMiaiPlayer, Advisor, withCtxCapture } from "./players.js?v=11";
 import { Coach, tileName, base } from "./coach.js?v=11";
 import { KINDS, Tape, Store, classify, makeScene, readReply, actName, sameAct, kobalabPick, APP_V } from "./scenes.js?v=11";
 import { parseMeld, m2k } from "./mjai.js?v=11";
+import { makeSound } from "./sound.js?v=13";
 
 const $ = (id) => document.getElementById(id);
 const stage = $("stage");
@@ -116,7 +117,7 @@ class Human extends Majiang.Player {
   reply(r) { if (drill) return drillAnswer(r); capture(this, r); noteAfter(this, r); const cb = this.pending?.cb; this.pending = null; this.sel = null; this.selCall = null; this.mode = "normal"; clearUI(); if (cb) cb(r); render(); }
   action(msg, callback) {
     if (live && live.human === this) { live.queue.push([msg, callback]); return; } // 판단 훈련 중에는 대국을 멈춰 둔다
-    if (!drill) tape.add(msg);
+    if (!drill) { tape.add(msg); if (msg.dapai) gameSound.tile(); }
     this._cbNow = callback; this.advice = null; this.adviceRes = null; this.coached = null;
     try { this.prevState = coach.state; coach.observe(msg); if (msg.qipai) { this.note = ""; this.hadKinds = null; } } catch (e) { logError({ seat: 0, advisor: true, error: "해설 " + e.message }); }
     super.action(msg, callback);
@@ -170,6 +171,7 @@ const HumanC = withCtxCapture(Human);
 let pendingSeq = 0, gameRule = null;
 let game = null, human = null, lastDapai = null, sayTimer = null;
 const settings = JSON.parse(localStorage.getItem("mj.settings") || '{"advice":true,"speed":2}');
+const gameSound = makeSound(); gameSound.setEnabled(settings.sound !== false);
 let drill = null, live = null; // 판단 훈련 상태, 그동안 멈춰 둔 대국
 const tape = new Tape(), store = new Store();
 // 도움 방식: learn(바로 보기) / train(고른 뒤 보기) / real(숨김). 예전에 추천을 꺼 둔 설정은 실전 모드로 이어받는다.
@@ -412,7 +414,8 @@ stage.addEventListener("click", () => { if (human && (human.sel || human.peek ||
 // ---------- 발성 ----------
 const SAY_POS = [[500, 330], [700, 210], [500, 90], [300, 210]];
 function say(name, l) {
-  if (!human || live) return;
+  if (!human || live || drill) return;
+  gameSound.announce(name);
   const r = (l - human._menfeng + 4) % 4, d = el(""); d.textContent = SAY[name] || name;
   d.style.left = SAY_POS[r][0] + "px"; d.style.top = SAY_POS[r][1] + "px";
   $("say").append(d); setTimeout(() => d.remove(), 900);
@@ -459,18 +462,20 @@ function showEnd(paipu) {
 const seg = (name, list, cur) => `<span class="seg">${list.map(([v, n]) => `<label><input type="radio" name="${name}" value="${v}" ${cur === v ? "checked" : ""}><span>${n}</span></label>`).join("")}</span>`;
 const LEN_HTML = () => `<div class="set"><b>길이</b>${seg("games", [[1, "동풍전"], [2, "반장전"]], settings.games)}<b>상대</b>${seg("miai", [3, 2, 1, 0].map((n) => [n, n === 3 ? "Miai 3" : n ? `Miai ${n}+K ${3 - n}` : "kobalab 3"]), settings.miai)}</div><div class="muted">길이와 상대는 새 대국부터 적용돼요. K는 kobalab AI예요. 추천은 언제나 Miai가 해요.</div>`;
 const PACE_HTML = () => `<div class="set"><b>상대 속도</b>${seg("pace", PACES, settings.pace)}</div>`;
+const SOUND_HTML = () => `<div class="opts"><label><input type="checkbox" id="optSound" ${settings.sound !== false ? "checked" : ""}> 게임 효과음·일본어 콜</label></div>`;
+function bindSound(d) { d.querySelector("#optSound").onchange = ev => { settings.sound = ev.target.checked; saveSettings(); gameSound.setEnabled(settings.sound); if (settings.sound) gameSound.gesture(); }; }
 const bindLen = (d) => { for (const [k, f] of [["games"], ["miai"], ["pace", () => { if (game) setPace(game); }]]) d.querySelectorAll(`[name=${k}]`).forEach((r) => { r.onchange = () => { settings[k] = +r.value; saveSettings(); f && f(); }; }); };
 $("menuBtn").onclick = (e) => {
   e.stopPropagation(); if (drill) return exitDrill();
   const d = dialog(`<h2>메뉴</h2>
     <div class="modes">${Object.entries(MODES).map(([k, [n, d]]) => `<label><input type="radio" name="mode" value="${k}" ${settings.mode === k ? "checked" : ""}><span><b>${n}</b><small>${d}</small></span></label>`).join("")}</div>
-    ${PACE_HTML()}
+    ${PACE_HTML()}${SOUND_HTML()}
     <div class="opts"><label><input type="checkbox" id="optCut" ${settings.cut ? "checked" : ""}> 뽑아서 바로 버린 패 어둡게</label><label><input type="checkbox" id="optProb" ${settings.prob ? "checked" : ""}> AI 선택 확률 보기</label></div>
     ${LEN_HTML()}
     <div class="muted">지금: ${gameRule && gameRule["場数"] === 2 ? "반장전" : "동풍전"} · 상대 ${oppLabel} · 적도라 3장 · 버전 ${APP_V}<br>${CREDIT}</div>`,
     [["새 대국", newGame], ["판단 훈련", drillMenu], ["디버그", showDebug], ["닫기", () => {}]]);
   d.querySelectorAll("[name=mode]").forEach((r) => { r.onchange = () => setMode(r.value); });
-  bindLen(d); for (const [id, k] of [["optProb", "prob"], ["optCut", "cut"]]) d.querySelector("#" + id).onchange = (ev) => { settings[k] = ev.target.checked; saveSettings(); render(); };
+  bindLen(d); bindSound(d); for (const [id, k] of [["optProb", "prob"], ["optCut", "cut"]]) d.querySelector("#" + id).onchange = (ev) => { settings[k] = ev.target.checked; saveSettings(); render(); };
 };
 
 // ---------- 판단 장면 기록과 훈련 ----------
@@ -567,6 +572,7 @@ function exitDrill() {
 
 // ---------- 대국 시작 ----------
 function newGame() {
+  gameSound.start();
   if (game) game.stop();
   $("overlay").classList.remove("on"); clearUI(); lastDapai = null;
   const rule = gameRule = Majiang.rule({ "場数": settings.games });
@@ -669,10 +675,10 @@ function loadView() {
   return { msg: (down ? `Miai 모델 받는 중 ${s.pct}% · 처음 한 번 약 41MB` : "거의 다 됐어요 · Miai 준비 중") + (slow ? " · 평소보다 오래 걸려요" : ""), pct: down ? s.pct * 0.9 : 95, alt: slow };
 }
 function startScreen() {
-  const d = dialog(`<h2>리치마작 연습</h2><div class="muted">4인 · 적도라 · 추천 Miai<br>패를 한 번 누르면 선택, 한 번 더 누르면 버립니다.</div>${PACE_HTML()}${LEN_HTML()}
+  const d = dialog(`<h2>리치마작 연습</h2><div class="muted">4인 · 적도라 · 추천 Miai<br>패를 한 번 누르면 선택, 한 번 더 누르면 버립니다.</div>${PACE_HTML()}${SOUND_HTML()}${LEN_HTML()}
     <div id="loadBar"><i></i></div><div id="loadMsg"></div><div class="muted">${CREDIT}</div>`,
     [["판단 훈련", drillMenu], ["다시 시도", () => location.reload()], ["추천 없이 시작", newGame], ["대국 시작", newGame]]);
-  bindLen(d);
+  bindLen(d); bindSound(d);
   const [dr, retry, alt, go] = d.querySelectorAll(".btns button"); dr.id = "drillBtn"; dr.className = "sub"; retry.id = "retryBtn"; alt.id = "altBtn"; go.id = "startBtn"; retry.className = alt.className = "sub";
   updateStart();
 }
